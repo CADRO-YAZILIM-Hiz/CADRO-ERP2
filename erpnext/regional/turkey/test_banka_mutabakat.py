@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import frappe
 from frappe.tests import IntegrationTestCase
+from csv import DictReader
+from io import StringIO
 
 
 class TestBankaFormati(IntegrationTestCase):
@@ -24,16 +26,19 @@ class TestBankaFormati(IntegrationTestCase):
     def test_install_defaults_function_exists(self):
         from erpnext.regional.turkey.doctype.tr_banka_formati.tr_banka_formati import install_default_banka_formatlari
         count = install_default_banka_formatlari()
-        # Already installed → 0; on fresh DB → 7
         self.assertGreaterEqual(count, 0)
 
     def test_default_bank_count(self):
+        from erpnext.regional.turkey.doctype.tr_banka_formati.tr_banka_formati import install_default_banka_formatlari
+
+        install_default_banka_formatlari()
         banks = frappe.get_all("TR Banka Formati", fields=["banka_adi"])
         self.assertGreaterEqual(len(banks), 7, "En az 7 varsayilan banka formati olmali")
 
     def test_garanti_format_has_required_columns(self):
-        if not frappe.db.exists("TR Banka Formati", "Garanti BBVA"):
-            self.skipTest("Garanti BBVA formati henuz yuklenmemis")
+        from erpnext.regional.turkey.doctype.tr_banka_formati.tr_banka_formati import install_default_banka_formatlari
+
+        install_default_banka_formatlari()
         doc = frappe.get_doc("TR Banka Formati", "Garanti BBVA")
         if not hasattr(doc, "get_mapping_dict"):
             self.skipTest("get_mapping_dict metodu doc controller'da henuz yok")
@@ -44,8 +49,9 @@ class TestBankaFormati(IntegrationTestCase):
         self.assertIn("deposit", mapping)
 
     def test_is_bankasi_format_has_required_columns(self):
-        if not frappe.db.exists("TR Banka Formati", "İş Bankası"):
-            self.skipTest("Is Bankasi formati henuz yuklenmemis")
+        from erpnext.regional.turkey.doctype.tr_banka_formati.tr_banka_formati import install_default_banka_formatlari
+
+        install_default_banka_formatlari()
         doc = frappe.get_doc("TR Banka Formati", "İş Bankası")
         if not hasattr(doc, "get_mapping_dict"):
             self.skipTest("get_mapping_dict metodu doc controller'da henuz yok")
@@ -55,8 +61,9 @@ class TestBankaFormati(IntegrationTestCase):
         self.assertIn("deposit", mapping)
 
     def test_yapi_kredi_format_has_amount_column(self):
-        if not frappe.db.exists("TR Banka Formati", "Yapı Kredi"):
-            self.skipTest("Yapi Kredi formati henuz yuklenmemis")
+        from erpnext.regional.turkey.doctype.tr_banka_formati.tr_banka_formati import install_default_banka_formatlari
+
+        install_default_banka_formatlari()
         doc = frappe.get_doc("TR Banka Formati", "Yapı Kredi")
         if not hasattr(doc, "get_mapping_dict"):
             self.skipTest("get_mapping_dict metodu doc controller'da henuz yok")
@@ -65,8 +72,9 @@ class TestBankaFormati(IntegrationTestCase):
         self.assertEqual(doc.dosya_tipi, "XLSX")
 
     def test_reverse_mapping(self):
-        if not frappe.db.exists("TR Banka Formati", "Garanti BBVA"):
-            self.skipTest("Garanti BBVA formati henuz yuklenmemis")
+        from erpnext.regional.turkey.doctype.tr_banka_formati.tr_banka_formati import install_default_banka_formatlari
+
+        install_default_banka_formatlari()
         doc = frappe.get_doc("TR Banka Formati", "Garanti BBVA")
         if not hasattr(doc, "get_reverse_mapping"):
             self.skipTest("get_reverse_mapping metodu doc controller'da henuz yok")
@@ -75,13 +83,27 @@ class TestBankaFormati(IntegrationTestCase):
         self.assertEqual(rev["Açıklama"], "description")
 
     def test_whitelist_get_banka_formati(self):
-        from erpnext.regional.turkey.doctype.tr_banka_formati.tr_banka_formati import get_banka_formati
+        from erpnext.regional.turkey.doctype.tr_banka_formati.tr_banka_formati import get_banka_formati, install_default_banka_formatlari
 
+        install_default_banka_formatlari()
         result = get_banka_formati("Garanti BBVA")
-        if result:
-            self.assertEqual(result["banka_adi"], "Garanti BBVA")
-        else:
-            self.skipTest("Garanti BBVA formati yuklenmemis")
+        self.assertIsNotNone(result)
+        self.assertEqual(result["banka_adi"], "Garanti BBVA")
+
+    def test_synthetic_garanti_csv_headers_map_to_standard_fields(self):
+        from erpnext.regional.turkey.doctype.tr_banka_formati.tr_banka_formati import install_default_banka_formatlari
+
+        install_default_banka_formatlari()
+        doc = frappe.get_doc("TR Banka Formati", "Garanti BBVA")
+        row = next(DictReader(StringIO("Valör Tarihi;Açıklama;Borç Tutarı;Alacak Tutarı;Bakiye;Referans No\n"
+                                      "06.12.2026;EFT TEST;0;1.250,50;1.250,50;REF-1\n"), delimiter=";"))
+        mapping = doc.get_reverse_mapping()
+        self.assertEqual(row["Valör Tarihi"], "06.12.2026")
+        self.assertEqual(mapping["Valör Tarihi"], "date")
+        self.assertEqual(row["Alacak Tutarı"], "1.250,50")
+        self.assertEqual(mapping["Alacak Tutarı"], "deposit")
+        self.assertEqual(row["Borç Tutarı"], "0")
+        self.assertEqual(mapping["Borç Tutarı"], "withdrawal")
 
 
 class TestMutabakatKurali(IntegrationTestCase):
@@ -96,12 +118,16 @@ class TestMutabakatKurali(IntegrationTestCase):
         self.assertGreaterEqual(count, 0)
 
     def test_default_rules_exist(self):
+        from erpnext.regional.turkey.doctype.tr_mutabakat_kurali.tr_mutabakat_kurali import install_default_rules
+
+        install_default_rules()
         rules = frappe.get_all("TR Mutabakat Kurali", fields=["kural_adi", "kural_tipi"])
         self.assertGreaterEqual(len(rules), 5, "En az 5 varsayilan mutabakat kurali olmali")
 
     def test_rule_names_and_types(self):
-        if not frappe.db.exists("TR Mutabakat Kurali", "Fatura No Regex"):
-            self.skipTest("Kurallar henuz yuklenmemis")
+        from erpnext.regional.turkey.doctype.tr_mutabakat_kurali.tr_mutabakat_kurali import install_default_rules
+
+        install_default_rules()
 
         fatura = frappe.get_doc("TR Mutabakat Kurali", "Fatura No Regex")
         self.assertEqual(fatura.kural_tipi, "regex")
@@ -120,8 +146,9 @@ class TestMutabakatKurali(IntegrationTestCase):
 
     def test_regex_matching_matches_fatura_no(self):
         """Fatura No Regex kurali FAT-2026-00001 gibi numaralari yakalar."""
-        if not frappe.db.exists("TR Mutabakat Kurali", "Fatura No Regex"):
-            self.skipTest("Kurallar henuz yuklenmemis")
+        from erpnext.regional.turkey.doctype.tr_mutabakat_kurali.tr_mutabakat_kurali import install_default_rules
+
+        install_default_rules()
 
         kural = frappe.get_doc("TR Mutabakat Kurali", "Fatura No Regex")
         if not hasattr(kural, "match"):
@@ -142,8 +169,9 @@ class TestMutabakatKurali(IntegrationTestCase):
         Keyword bulundugunda hedef_doctype=Payment Entry icin DB'de eslesen
         belge aranir; test ortaminda belge olmadigindan None doner.
         """
-        if not frappe.db.exists("TR Mutabakat Kurali", "EFT Havale Gelen"):
-            self.skipTest("Kurallar henuz yuklenmemis")
+        from erpnext.regional.turkey.doctype.tr_mutabakat_kurali.tr_mutabakat_kurali import install_default_rules
+
+        install_default_rules()
 
         kural = frappe.get_doc("TR Mutabakat Kurali", "EFT Havale Gelen")
         if not hasattr(kural, "match"):
@@ -163,8 +191,9 @@ class TestMutabakatKurali(IntegrationTestCase):
 
     def test_iban_matching_requires_iban(self):
         """IBAN Esleme kurali transaction'da IBAN varsa calisir."""
-        if not frappe.db.exists("TR Mutabakat Kurali", "IBAN Esleme"):
-            self.skipTest("Kurallar henuz yuklenmemis")
+        from erpnext.regional.turkey.doctype.tr_mutabakat_kurali.tr_mutabakat_kurali import install_default_rules
+
+        install_default_rules()
 
         kural = frappe.get_doc("TR Mutabakat Kurali", "IBAN Esleme")
         if not hasattr(kural, "match"):
@@ -180,8 +209,9 @@ class TestMutabakatKurali(IntegrationTestCase):
 
     def test_invalid_regex_validates(self):
         """Gecersiz regex icin kural en azindan kaydedilebilir (desen dogrulama validate'te)."""
-        if not frappe.db.exists("TR Mutabakat Kurali", "Fatura No Regex"):
-            self.skipTest("Kurallar henuz yuklenmemis")
+        from erpnext.regional.turkey.doctype.tr_mutabakat_kurali.tr_mutabakat_kurali import install_default_rules
+
+        install_default_rules()
 
         # Var olan bir kurali al, regex'ini kontrol et
         kural = frappe.get_doc("TR Mutabakat Kurali", "Fatura No Regex")
@@ -190,3 +220,35 @@ class TestMutabakatKurali(IntegrationTestCase):
         # Regex derlenebilmeli
         import re
         re.compile(kural.aciklama_desen)  # hata vermemeli
+
+    def test_regex_pattern_length_is_bounded(self):
+        from erpnext.regional.turkey.doctype.tr_mutabakat_kurali.tr_mutabakat_kurali import validate_rule_constraints
+
+        with self.assertRaises(frappe.ValidationError):
+            validate_rule_constraints("regex", "a" * 257, 0, 0)
+
+    def test_negative_tolerances_are_rejected(self):
+        from erpnext.regional.turkey.doctype.tr_mutabakat_kurali.tr_mutabakat_kurali import validate_rule_constraints
+
+        with self.assertRaises(frappe.ValidationError):
+            validate_rule_constraints("regex", "valid", -1, 0)
+
+    def test_multi_transaction_sum_matches_one_invoice(self):
+        from erpnext.regional.turkey.doctype.tr_mutabakat_kurali.tr_mutabakat_kurali import find_multi_transaction_match
+
+        result = find_multi_transaction_match(
+            1000,
+            [
+                {"name": "BT-1", "deposit": 400},
+                {"name": "BT-2", "deposit": 600},
+                {"name": "BT-3", "deposit": 75},
+            ],
+        )
+        self.assertEqual(result["transaction_names"], ["BT-1", "BT-2"])
+        self.assertEqual(result["matched_amount"], 1000)
+
+    def test_multi_transaction_match_rejects_excessive_rows(self):
+        from erpnext.regional.turkey.doctype.tr_mutabakat_kurali.tr_mutabakat_kurali import find_multi_transaction_match
+
+        rows = [{"name": str(index), "deposit": 1} for index in range(33)]
+        self.assertIsNone(find_multi_transaction_match(2, rows))

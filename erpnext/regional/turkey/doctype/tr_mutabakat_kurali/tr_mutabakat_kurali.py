@@ -9,12 +9,35 @@ Regex, anahtar kelime, IBAN veya tam tutar eslestirme destekler.
 from __future__ import annotations
 
 import re
+from itertools import combinations
 from typing import TYPE_CHECKING
 
 import frappe
 from frappe.model.document import Document
 from frappe import _
 from frappe.utils import flt, add_days, getdate
+
+
+def find_multi_transaction_match(target_amount: float, transactions: list[dict], tolerance: float = 0.01) -> dict | None:
+	"""Find a deterministic subset of bank transactions matching one invoice total.
+
+	Only positive deposit amounts are considered. The bounded search prevents a rule from
+	turning arbitrary statement rows into an automatic match; callers must still apply
+	permissions and reconcile the returned transaction names through Frappe APIs.
+	"""
+	if target_amount <= 0 or tolerance < 0 or len(transactions) > 32:
+		return None
+	for size in range(2, min(len(transactions), 8) + 1):
+		for subset in combinations(transactions, size):
+			amount = sum(flt(row.get("deposit")) for row in subset)
+			if abs(amount - target_amount) <= tolerance:
+				return {
+					"transaction_names": [row.get("name") for row in subset],
+					"matched_amount": amount,
+					"target_amount": target_amount,
+					"match_type": "multi_transaction_amount",
+				}
+	return None
 
 if TYPE_CHECKING:
 	from frappe.types import DF
@@ -42,11 +65,7 @@ class TRMutabakatKurali(Document):
 
 	def validate(self):
 		"""Kural deseni dogrulama."""
-		if self.kural_tipi == "regex":
-			try:
-				re.compile(self.aciklama_desen)
-			except re.error as e:
-				frappe.throw(_("Geçersiz regex deseni: {0}").format(str(e)))
+		validate_rule_constraints(self.kural_tipi, self.aciklama_desen, self.tutar_tolerans, self.tarih_tolerans_gun)
 		if self.kural_tipi == "iban":
 			self.aciklama_desen = ""  # IBAN için desen gerekmez
 
@@ -81,6 +100,19 @@ class TRMutabakatKurali(Document):
 			return self._match_amount_exact(bank_transaction)
 
 		return None
+
+
+def validate_rule_constraints(rule_type: str, pattern: str | None, amount_tolerance: float, date_tolerance: int) -> None:
+	"""Validate untrusted rule inputs before they can reach matching logic."""
+	if amount_tolerance < 0 or date_tolerance < 0:
+		raise frappe.ValidationError(_("Tutar ve tarih toleransları negatif olamaz."))
+	if rule_type == "regex":
+		if len(pattern or "") > 256:
+			raise frappe.ValidationError(_("Regex deseni 256 karakteri geçemez."))
+		try:
+			re.compile(pattern or "")
+		except re.error as error:
+			raise frappe.ValidationError(_("Geçersiz regex deseni: {0}").format(str(error))) from error
 
 	def _match_regex(self, bt: dict, aciklama: str) -> dict | None:
 		"""Regex ile belge numarası çıkar."""
@@ -223,6 +255,9 @@ def apply_matching_rules(docname: str) -> dict:
 		Eşleşme sonuçları dict
 	"""
 	bt = frappe.get_doc("Bank Transaction", docname)
+	bt.check_permission("read")
+	if bt.bank_account and not frappe.has_permission("Bank Account", "read", doc=bt.bank_account):
+		frappe.throw(_("Bu banka hesabına erişim yetkiniz yok."), frappe.PermissionError)
 
 	transaction = {
 		"description": bt.description or "",
