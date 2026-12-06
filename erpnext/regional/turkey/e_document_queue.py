@@ -53,7 +53,12 @@ def transition_log(name: str, new_status: str, correlation_id: str = "", respons
     if correlation_id:
         doc.correlation_id = correlation_id
     if response is not None:
-        doc.provider_response = json.dumps(response, ensure_ascii=False, default=str)
+        # Provider responses may contain credentials, URLs or personal/financial data.
+        safe_response = {
+            key: "[REDACTED]" if any(part in key.lower() for part in ("token", "secret", "password", "signature")) else value
+            for key, value in response.items()
+        }
+        doc.provider_response = json.dumps(safe_response, ensure_ascii=False, default=str)
     if error:
         doc.provider_error = error
     if new_status in {DocumentStatus.PROCESSING.value, DocumentStatus.ACCEPTED.value}:

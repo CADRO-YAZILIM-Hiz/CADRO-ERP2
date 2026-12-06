@@ -82,6 +82,20 @@ class TestEDocumentLog(IntegrationTestCase):
 		self.assertEqual(json.loads(log.provider_response)["mesaj"], "Başarılı")
 		self.assertTrue(log.last_polled)
 
+	def test_provider_response_redacts_credentials(self):
+		name = self._new_log()
+		transition_log(name, "queued")
+		transition_log(name, "processing")
+		transition_log(
+			name,
+			"accepted",
+			response={"token": "must-not-store", "secret": "hidden", "mesaj": "ok"},
+		)
+		stored = frappe.db.get_value(EDOC_LOG_DOCTYPE, name, "provider_response")
+		self.assertNotIn("must-not-store", stored)
+		self.assertNotIn("hidden", stored)
+		self.assertIn("[REDACTED]", stored)
+
 		transition_log(name, "cancelled")
 		self.assertEqual(frappe.db.get_value(EDOC_LOG_DOCTYPE, name, "status"), "cancelled")
 

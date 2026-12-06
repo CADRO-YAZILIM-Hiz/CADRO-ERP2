@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import abc
 import enum
+from urllib.parse import urlparse
 from typing import Any
 
 import frappe
@@ -138,7 +139,10 @@ def get_einvoice_adapter() -> EInvoice:
 	adaptor_type = _get_gib_setting("adaptor_type", "GIB")
 	is_arsiv = _get_gib_setting("is_e_arsiv", False)
 	api_key = _get_gib_setting("provider_api_key", "")
-	api_url = _get_gib_setting("provider_api_url", "")
+	api_url = validate_provider_url(
+		_get_gib_setting("provider_api_url", ""),
+		production_mode=bool(_get_gib_setting("production_mode", False)),
+	) if _get_gib_setting("provider_api_url", "") else ""
 
 	if adaptor_type == "Parasut":
 		from erpnext.regional.turkey.parasut_adapter import ParasutEInvoiceAdapter, ParasutEArsivAdapter
@@ -208,6 +212,19 @@ def send_einvoice(sales_invoice_name: str) -> dict:
 		idempotent_send_log,
 	)
 
+	if frappe.session.user == "Guest":
+		frappe.throw(frappe._("E-belge göndermek için giriş yapmalısınız."), frappe.PermissionError)
+
+	# Resolve and authorize the document before idempotency lookup; otherwise a user
+	# could probe whether another company's invoice was already sent.
+	si = frappe.get_doc("Sales Invoice", sales_invoice_name)
+	if not frappe.has_permission("Sales Invoice", "read", doc=si):
+		frappe.throw(frappe._("Bu faturayı e-belge olarak göndermeye yetkiniz yok."), frappe.PermissionError)
+	if not frappe.has_permission("Company", "read", doc=si.company):
+		frappe.throw(frappe._("Bu şirket için e-belge göndermeye yetkiniz yok."), frappe.PermissionError)
+	if si.docstatus != 1:
+		frappe.throw(frappe._("Yalnızca onaylanmış faturalar e-fatura olarak gönderilebilir."))
+
 	# Mükerrer gönderim kontrolü
 	existing = idempotent_send_log("Sales Invoice", sales_invoice_name, "e-fatura")
 	if existing:
@@ -216,11 +233,6 @@ def send_einvoice(sales_invoice_name: str) -> dict:
 			"correlation_id": existing,
 			"message": "Bu fatura zaten gönderilmiş.",
 		}
-
-	# Fatura verisini hazırla
-	si = frappe.get_doc("Sales Invoice", sales_invoice_name)
-	if si.docstatus != 1:
-		frappe.throw(frappe._("Yalnızca onaylanmış faturalar e-fatura olarak gönderilebilir."))
 
 	invoice_data = {
 		"name": si.name,
@@ -278,11 +290,13 @@ def send_einvoice(sales_invoice_name: str) -> dict:
 			"message": f"E-Fatura gönderildi, durum: {gib_status.value}",
 		}
 	except Exception as e:
-		transition_log(log_name, DocumentStatus.FAILED.value, error=str(e))
+		# Provider errors may contain URLs, credentials, request bodies or tracebacks.
+		# Keep only the exception class in the user-visible fiscal log.
+		transition_log(log_name, DocumentStatus.FAILED.value, error=type(e).__name__)
 		return {
 			"status": "failed",
 			"correlation_id": "",
-			"message": str(e),
+			"message": frappe._("E-belge sağlayıcısı işlemi tamamlayamadı."),
 		}
 
 
@@ -295,3 +309,13 @@ def _get_gib_setting(field: str, default: Any = None) -> Any:
 	except Exception:
 		pass
 	return default
+
+
+def validate_provider_url(url: str, production_mode: bool = False) -> str:
+	"""Allow only HTTPS provider URLs; HTTP is permitted only for local tests."""
+	parsed = urlparse((url or "").strip())
+	if not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
+		frappe.throw(frappe._("Geçersiz sağlayıcı URL'si."), frappe.ValidationError)
+	if parsed.scheme != "https" and not (not production_mode and parsed.scheme == "http" and parsed.hostname in {"localhost", "127.0.0.1"}):
+		frappe.throw(frappe._("Üretim sağlayıcı URL'si HTTPS olmalıdır."), frappe.ValidationError)
+	return url.rstrip("/")
