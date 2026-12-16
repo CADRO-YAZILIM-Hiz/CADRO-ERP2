@@ -8,6 +8,7 @@
  "document_type": "Transaction",
  "engine": "InnoDB",
  "field_order": [
+    "company",
   "stopaj_tarihi",
   "stopaj_turu",
   "belge_no",
@@ -33,6 +34,13 @@
   "durum"
  ],
  "fields": [
+    {
+     "fieldname": "company",
+     "fieldtype": "Link",
+     "label": "Şirket",
+     "options": "Company",
+     "reqd": 1
+    },
   {
    "fieldname": "stopaj_tarihi",
    "fieldtype": "Date",

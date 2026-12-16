@@ -17,6 +17,20 @@ from frappe import _
 from frappe.utils import flt, getdate, date_diff, add_days, add_years, today
 
 
+def _unique_intersecting_leave_days(rows, period_start: str, period_end: str) -> int:
+	"""Count the union of approved leave dates intersecting a period."""
+	start = getdate(period_start)
+	end = getdate(period_end)
+	days = set()
+	for row in rows:
+		current = max(getdate(row.baslangic_tarihi), start)
+		last = min(getdate(row.bitis_tarihi), end)
+		while current <= last:
+			days.add(current)
+			current = add_days(current, 1)
+	return len(days)
+
+
 class TRIzin(Document):
 	"""Personel izin kaydi."""
 
@@ -180,12 +194,7 @@ def get_approved_leave_days(personel: str, period_start: str, period_end: str) -
 		(personel, period_end, period_start),
 		as_dict=True,
 	)
-	start = getdate(period_start)
-	end = getdate(period_end)
-	return sum(
-		(date_diff(min(getdate(row.bitis_tarihi), end), max(getdate(row.baslangic_tarihi), start)) + 1)
-		for row in rows
-	)
+	return _unique_intersecting_leave_days(rows, period_start, period_end)
 
 
 def get_approved_unpaid_leave_days(personel: str, period_start: str, period_end: str) -> int:
@@ -204,9 +213,4 @@ def get_approved_unpaid_leave_days(personel: str, period_start: str, period_end:
 		(personel, period_end, period_start),
 		as_dict=True,
 	)
-	start = getdate(period_start)
-	end = getdate(period_end)
-	return sum(
-		(date_diff(min(getdate(row.bitis_tarihi), end), max(getdate(row.baslangic_tarihi), start)) + 1)
-		for row in rows
-	)
+	return _unique_intersecting_leave_days(rows, period_start, period_end)

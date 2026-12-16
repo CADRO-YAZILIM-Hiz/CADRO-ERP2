@@ -227,7 +227,6 @@ class TestBordroAccountingIntegration(IntegrationTestCase):
             frappe.ValidationError,
             approve_bordro_second_level,
             "TEST-BORDRO-SUBMIT",
-            "Administrator",
         )
 
     def test_second_approval_cannot_be_repeated(self):
@@ -236,4 +235,4 @@ class TestBordroAccountingIntegration(IntegrationTestCase):
         frappe.db.set_value("TR Bordro", "TEST-BORDRO-SUBMIT", "approved_by", "System Manager")
         frappe.db.set_value("TR Bordro", "TEST-BORDRO-SUBMIT", "second_approved_by", "Administrator")
         with self.assertRaises(frappe.ValidationError):
-            approve_bordro_second_level("TEST-BORDRO-SUBMIT", "Administrator")
+            approve_bordro_second_level("TEST-BORDRO-SUBMIT")

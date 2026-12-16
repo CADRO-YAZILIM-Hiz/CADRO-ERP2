@@ -3,7 +3,7 @@ from __future__ import annotations
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import flt
+from frappe.utils import flt, get_first_day, get_last_day
 
 from erpnext.regional.turkey.kdv_iade import calculate_refund_entitlement, transition_status
 from erpnext.regional.turkey.kdv_iade import sum_invoice_vat
@@ -12,6 +12,8 @@ from erpnext.regional.turkey.kdv_iade import sum_invoice_vat
 class TRKdvIade(Document):
     def validate(self):
         if self.company and self.donem:
+            period_start = get_first_day(self.donem)
+            period_end = get_last_day(self.donem)
             invoice_rows = frappe.db.sql(
                 """
                 SELECT docstatus, posting_date, company, total_taxes_and_charges AS vat
@@ -19,7 +21,7 @@ class TRKdvIade(Document):
                 WHERE company = %s AND docstatus = 1
                 AND posting_date BETWEEN %s AND %s
                 """,
-                (self.company, f"{self.donem}", f"{str(self.donem)[:7]}-31"),
+                (self.company, period_start, period_end),
                 as_dict=True,
             )
             if invoice_rows:

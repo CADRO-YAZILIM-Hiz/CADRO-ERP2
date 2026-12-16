@@ -21,6 +21,10 @@ def _money(value: float | int) -> Decimal:
     return Decimal(str(value)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
+def _rate(value: float | int) -> Decimal:
+    return Decimal(str(value)).quantize(Decimal("0.000001"), rounding=ROUND_HALF_UP)
+
+
 def calculate_exchange_difference(
     foreign_amount: float | int,
     historical_rate: float | int,
@@ -28,8 +32,8 @@ def calculate_exchange_difference(
 ) -> dict[str, float | str]:
     """Calculate historical TL, valuation TL and gain/loss direction."""
     amount = _money(foreign_amount)
-    old_rate = _money(historical_rate)
-    new_rate = _money(valuation_rate)
+    old_rate = _rate(historical_rate)
+    new_rate = _rate(valuation_rate)
     if amount <= 0 or old_rate <= 0 or new_rate <= 0:
         raise DovizDegerlemeError("Döviz tutarı ve kurlar 0'dan büyük olmalıdır.")
     historical_tl = (amount * old_rate).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
@@ -49,6 +53,7 @@ def build_exchange_journal_entry(
     gain_account: str | None,
     loss_account: str | None,
     position_account: str | None,
+    posting_date: str | None = None,
 ):
     """Build a balanced Journal Entry for an exchange valuation difference."""
     difference = _money(valuation.get("difference", 0))
@@ -59,6 +64,7 @@ def build_exchange_journal_entry(
         raise DovizDegerlemeError("Kur farkı muhasebesi için şirket ve hesap gereklidir.")
     je = frappe.new_doc("Journal Entry")
     je.company = company
+    je.posting_date = posting_date or frappe.utils.today()
     if difference > 0:
         je.append("accounts", {"account": account, "credit_in_account_currency": float(difference)})
         je.append("accounts", {"account": position_account, "debit_in_account_currency": float(difference)})

@@ -70,6 +70,8 @@ class TRStopaj(Document):
 	"""Turk stopaj kaydi."""
 
 	def validate(self):
+		if not self.company:
+			frappe.throw(_("Stopaj için şirket gereklidir."))
 		validate_stopaj_amounts(self.odeme_tutari, self.stopaj_orani)
 		validate_stopaj_duplicate(self.stopaj_tarihi, self.stopaj_turu, self.belge_no, self.name)
 		self._hesapla_stopaj()
@@ -119,6 +121,10 @@ def build_stopaj_journal_entry(stopaj: dict | Document):
 	tutar = flt(stopaj.get("stopaj_tutari") if hasattr(stopaj, "get") else 0, 2)
 	if not company or not gider_hesabi or not stopaj_hesabi or tutar <= 0:
 		frappe.throw(_("Stopaj muhasebesi için şirket, hesaplar ve pozitif tutar gereklidir."), frappe.ValidationError)
+	for account in (gider_hesabi, stopaj_hesabi):
+		account_company = frappe.db.get_value("Account", account, "company")
+		if account_company != company:
+			frappe.throw(_("Muhasebe hesabı belge şirketiyle aynı olmalıdır."), frappe.ValidationError)
 	je = frappe.new_doc("Journal Entry")
 	je.company = company
 	je.posting_date = stopaj.get("stopaj_tarihi") or frappe.utils.today()

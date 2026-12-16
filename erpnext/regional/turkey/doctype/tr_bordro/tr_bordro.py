@@ -46,13 +46,16 @@ def validate_bordro_submit_permission(roles: list[str] | None = None) -> bool:
 
 
 @frappe.whitelist()
-def approve_bordro_second_level(bordro_name: str, acting_user: str | None = None) -> None:
+def approve_bordro_second_level(bordro_name: str) -> None:
 	"""Record independent System Manager approval for a submitted payroll."""
-	user = acting_user or frappe.session.user
+	user = frappe.session.user
 	roles = frappe.get_roles(user)
 	if "System Manager" not in roles:
 		frappe.throw(_("İkinci bordro onayı için System Manager rolü gereklidir."), frappe.PermissionError)
+	bordro_name = frappe.db.get_value("TR Bordro", bordro_name, "name", for_update=True)
 	bordro = frappe.get_doc("TR Bordro", bordro_name)
+	if not frappe.has_permission("TR Bordro", "write", doc=bordro):
+		frappe.throw(_("Bu bordroyu ikinci onaylamaya yetkiniz yok."), frappe.PermissionError)
 	if bordro.docstatus != 1:
 		frappe.throw(_("İkinci onay yalnızca submit edilmiş bordroda verilebilir."))
 	if bordro.approved_by == user:
@@ -128,6 +131,7 @@ class TRBordro(Document):
 		# Gunluk uzerinden hesaplama (eksik gun varsa)
 		gunluk_brut = brut / 30
 		donem_brutu = gunluk_brut * calisma_gunu
+		self.brut_ucret = flt(donem_brutu, 2)
 
 		# SGK Matrahi (tavan kontrolu)
 		sgk_matrah = donem_brutu
@@ -386,14 +390,11 @@ class TRBordro(Document):
 	def _iptal_muhasebe_kaydi(self):
 		"""Bordro iptal edildiginde ilgili Journal Entry'i iptal et."""
 		if self.journal_entry:
-			try:
-				je = frappe.get_doc("Journal Entry", self.journal_entry)
-				if je.docstatus == 1:
-					je.cancel()
-				elif je.docstatus == 2:
-					pass  # Zaten iptal edilmis
-			except Exception:
-				pass  # JE silinmis olabilir
+			je = frappe.get_doc("Journal Entry", self.journal_entry)
+			if je.docstatus == 1:
+				je.cancel()
+			if frappe.db.get_value("Journal Entry", self.journal_entry, "docstatus") == 1:
+				frappe.throw(_("Bordro muhasebe kaydı iptal edilemedi."))
 
 	def _get_company(self) -> str:
 		"""Sirket adini personelden veya varsayilan olarak al."""

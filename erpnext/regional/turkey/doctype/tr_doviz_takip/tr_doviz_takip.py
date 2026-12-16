@@ -20,20 +20,11 @@ class TRDovizTakip(Document):
 	"""Dovizli islem kaydi."""
 
 	def validate(self):
+		if not self.company:
+			frappe.throw(_("Döviz işlemi için şirket gereklidir."))
 		self._hesapla_tl_karsiligi()
 		self._kontrol_kur()
 		self._hesapla_kur_farki()
-
-
-def validate_doviz_report_permission(has_read_permission: bool | None = None) -> bool:
-	"""Return whether the current actor may read the exchange report."""
-	allowed = (
-		frappe.has_permission("TR Doviz Takip", "read")
-		if has_read_permission is None
-		else has_read_permission
-	)
-	return bool(allowed)
-
 	def _hesapla_tl_karsiligi(self):
 		"""Doviz tutari * kur = TL karsiligi."""
 		self.tl_karsiligi = flt(self.doviz_tutari) * flt(self.doviz_kuru)
@@ -72,6 +63,7 @@ def validate_doviz_report_permission(has_read_permission: bool | None = None) ->
 			gain_account=gain_account,
 			loss_account=loss_account,
 			position_account=self.gider_hesabi or self.gelir_hesabi,
+			posting_date=self.islem_tarihi,
 		)
 		je.insert(ignore_permissions=True)
 		je.submit()
@@ -82,6 +74,16 @@ def validate_doviz_report_permission(has_read_permission: bool | None = None) ->
 			je = frappe.get_doc("Journal Entry", self.journal_entry)
 			if je.docstatus == 1:
 				je.cancel()
+
+
+def validate_doviz_report_permission(has_read_permission: bool | None = None) -> bool:
+	"""Return whether the current actor may read the exchange report."""
+	allowed = (
+		frappe.has_permission("TR Doviz Takip", "read")
+		if has_read_permission is None
+		else has_read_permission
+	)
+	return bool(allowed)
 
 
 @frappe.whitelist()

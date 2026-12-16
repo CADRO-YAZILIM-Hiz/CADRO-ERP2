@@ -205,6 +205,23 @@ class TestIzinValidation(IntegrationTestCase):
             draft.delete(ignore_permissions=True)
             approved.delete(ignore_permissions=True)
 
+    def test_overlapping_approved_leave_days_are_counted_once(self):
+        from erpnext.regional.turkey.doctype.tr_izin.tr_izin import get_approved_leave_days
+
+        first = frappe.get_doc({
+            "doctype": "TR Izin", "personel": self.personel, "izin_tipi": "Mazeret Izni",
+            "durum": "Onaylandı", "baslangic_tarihi": "2027-02-10", "bitis_tarihi": "2027-02-12",
+        }).insert(ignore_permissions=True)
+        second = frappe.get_doc({
+            "doctype": "TR Izin", "personel": self.personel, "izin_tipi": "Mazeret Izni",
+            "durum": "Onaylandı", "baslangic_tarihi": "2027-02-12", "bitis_tarihi": "2027-02-14",
+        }).insert(ignore_permissions=True)
+        try:
+            self.assertEqual(get_approved_leave_days(self.personel, "2027-02-01", "2027-02-28"), 5)
+        finally:
+            first.delete(ignore_permissions=True)
+            second.delete(ignore_permissions=True)
+
     def test_leave_summary_counts_cross_year_approved_leave_days_in_current_year(self):
         from erpnext.regional.turkey.doctype.tr_izin.tr_izin import get_personel_izin_ozeti
 

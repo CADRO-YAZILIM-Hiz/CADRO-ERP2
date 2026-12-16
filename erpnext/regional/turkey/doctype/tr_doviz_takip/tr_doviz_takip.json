@@ -8,6 +8,7 @@
  "document_type": "Transaction",
  "engine": "InnoDB",
  "field_order": [
+  "company",
   "islem_tarihi",
   "islem_turu",
   "doviz_cinsi",
@@ -28,6 +29,13 @@
   "aciklama"
  ],
  "fields": [
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Şirket",
+   "options": "Company",
+   "reqd": 1
+  },
   {
    "fieldname": "islem_tarihi",
    "fieldtype": "Date",

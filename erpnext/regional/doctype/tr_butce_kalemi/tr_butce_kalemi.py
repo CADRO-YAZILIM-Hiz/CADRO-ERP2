@@ -1,2 +1,5 @@
-from erpnext.regional.turkey.doctype.tr_butce_kalemi.tr_butce_kalemi import *
-from erpnext.regional.turkey.doctype.tr_butce_kalemi.tr_butce_kalemi import TRButceKalemi
+from frappe.model.document import Document
+
+
+class TRButceKalemi(Document):
+	"""Regional budget line child table controller."""
