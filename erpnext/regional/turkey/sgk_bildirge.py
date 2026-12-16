@@ -84,7 +84,7 @@ def build_sgk_bildirge_payload(bordro_name: str) -> dict:
                 "sgk_no": personel.sgk_no,
                 "name": personel.ad_soyad,
                 "days": int(bordro.calisma_gunu or 0),
-                "gross": flt(bordro.brut_ucret, 2),
+                "gross": flt(bordro._get_donem_brutu(), 2),
                 "sgk_base": flt(bordro.sgk_matrah, 2),
                 "employee_premium": flt(bordro.sgk_iscı_payi, 2),
                 "employer_premium": flt(bordro.sgk_primi_toplam - bordro.sgk_iscı_payi, 2),

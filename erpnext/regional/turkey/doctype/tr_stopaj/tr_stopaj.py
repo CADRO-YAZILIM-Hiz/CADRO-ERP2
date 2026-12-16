@@ -58,7 +58,7 @@ def validate_stopaj_duplicate(
 			"stopaj_tarihi": stopaj_tarihi,
 			"stopaj_turu": stopaj_turu,
 			"belge_no": belge_no,
-			"durum": ["!=", "İptal"],
+			"docstatus": ["!=", 2],
 			"name": ["!=", current_name or ""],
 		},
 	)
@@ -72,9 +72,25 @@ class TRStopaj(Document):
 	def validate(self):
 		validate_stopaj_amounts(self.odeme_tutari, self.stopaj_orani)
 		validate_stopaj_duplicate(self.stopaj_tarihi, self.stopaj_turu, self.belge_no, self.name)
+		self._validate_account_company()
 		self._hesapla_stopaj()
 		if not self.muhtasar_donemi:
 			self._set_muhtasar_donemi()
+
+	def _validate_account_company(self):
+		"""Selected accounts must belong to the stopaj Company."""
+		for fieldname in ("gider_hesabi", "stopaj_hesabi"):
+			account = self.get(fieldname)
+			if not account:
+				continue
+			if not self.company:
+				frappe.throw(_("Muhasebe hesabı seçildiğinde şirket alanı zorunludur."), frappe.ValidationError)
+			account_company = frappe.db.get_value("Account", account, "company")
+			if account_company != self.company:
+				frappe.throw(
+					_("{0} hesabı {1} şirketine ait değil.").format(account, self.company),
+					frappe.ValidationError,
+				)
 
 	def _hesapla_stopaj(self):
 		"""Brut uzerinden stopaj hesapla."""

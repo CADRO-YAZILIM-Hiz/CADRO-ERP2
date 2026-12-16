@@ -180,12 +180,7 @@ def get_approved_leave_days(personel: str, period_start: str, period_end: str) -
 		(personel, period_end, period_start),
 		as_dict=True,
 	)
-	start = getdate(period_start)
-	end = getdate(period_end)
-	return sum(
-		(date_diff(min(getdate(row.bitis_tarihi), end), max(getdate(row.baslangic_tarihi), start)) + 1)
-		for row in rows
-	)
+	return _count_unique_leave_days(rows, period_start, period_end)
 
 
 def get_approved_unpaid_leave_days(personel: str, period_start: str, period_end: str) -> int:
@@ -204,9 +199,17 @@ def get_approved_unpaid_leave_days(personel: str, period_start: str, period_end:
 		(personel, period_end, period_start),
 		as_dict=True,
 	)
+	return _count_unique_leave_days(rows, period_start, period_end)
+
+
+def _count_unique_leave_days(rows, period_start: str, period_end: str) -> int:
+	"""Count distinct leave dates intersecting the period, so overlapping records are not double counted."""
 	start = getdate(period_start)
 	end = getdate(period_end)
-	return sum(
-		(date_diff(min(getdate(row.bitis_tarihi), end), max(getdate(row.baslangic_tarihi), start)) + 1)
-		for row in rows
-	)
+	days = set()
+	for row in rows:
+		row_start = max(getdate(row.baslangic_tarihi), start)
+		row_end = min(getdate(row.bitis_tarihi), end)
+		for offset in range(date_diff(row_end, row_start) + 1):
+			days.add(add_days(row_start, offset))
+	return len(days)

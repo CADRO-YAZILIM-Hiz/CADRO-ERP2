@@ -25,6 +25,7 @@
   "donem",
   "muhtasar_donemi",
   "section_break_muhasebe",
+  "company",
   "gider_hesabi",
   "stopaj_hesabi",
   "journal_entry",
@@ -133,6 +134,12 @@
    "label": "Muhasebe Bağlantısı"
   },
   {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Şirket",
+   "options": "Company"
+  },
+  {
    "fieldname": "gider_hesabi",
    "fieldtype": "Link",
    "label": "Gider Hesabı",
@@ -180,9 +187,9 @@
  "name": "TR Stopaj",
  "owner": "Administrator",
  "permissions": [
-  {"create": 1, "delete": 1, "email": 1, "print": 1, "read": 1, "report": 1, "role": "System Manager", "share": 1, "write": 1},
+  {"amend": 1, "cancel": 1, "create": 1, "delete": 1, "email": 1, "print": 1, "read": 1, "report": 1, "role": "System Manager", "share": 1, "submit": 1, "write": 1},
   {"create": 1, "read": 1, "role": "Muhasebe Uzmanı", "write": 1},
-  {"read": 1, "role": "Mali Müşavir"}
+  {"amend": 1, "cancel": 1, "read": 1, "role": "Mali Müşavir", "submit": 1, "write": 1}
  ],
  "quick_entry": 1,
  "search_fields": "alici_adi, alici_vergi_no, stopaj_turu",

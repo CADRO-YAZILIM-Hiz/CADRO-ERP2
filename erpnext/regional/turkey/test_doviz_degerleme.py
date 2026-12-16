@@ -28,6 +28,14 @@ class TestDovizDegerleme(unittest.TestCase):
         self.assertEqual(result["difference"], -2000)
         self.assertEqual(result["direction"], "loss")
 
+    def test_rate_precision_is_preserved_until_tl_rounding(self):
+        from erpnext.regional.turkey.doviz_degerleme import calculate_exchange_difference
+
+        result = calculate_exchange_difference(1000, 30.0040, 30.0049)
+        self.assertEqual(result["historical_tl"], 30004.00)
+        self.assertEqual(result["valued_tl"], 30004.90)
+        self.assertEqual(result["difference"], 0.90)
+
     def test_invalid_currency_amount_or_rate_is_rejected(self):
         from erpnext.regional.turkey.doviz_degerleme import DovizDegerlemeError, calculate_exchange_difference
 

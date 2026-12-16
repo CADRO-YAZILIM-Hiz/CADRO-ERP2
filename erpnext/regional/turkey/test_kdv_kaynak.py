@@ -19,3 +19,12 @@ class TestKdvKaynak(unittest.TestCase):
 
         with self.assertRaises(KdvIadeError):
             sum_invoice_vat([{"docstatus": 1, "posting_date": "2027-01-01", "vat": -1}], "Company", "2027-01")
+
+    def test_credit_note_vat_reduces_period_output_vat(self):
+        from erpnext.regional.turkey.kdv_iade import sum_invoice_vat
+
+        invoices = [
+            {"docstatus": 1, "posting_date": "2027-01-05", "company": "C", "vat": 1000, "is_return": 0},
+            {"docstatus": 1, "posting_date": "2027-01-20", "company": "C", "vat": -200, "is_return": 1},
+        ]
+        self.assertEqual(sum_invoice_vat(invoices, "C", "2027-01"), 800)

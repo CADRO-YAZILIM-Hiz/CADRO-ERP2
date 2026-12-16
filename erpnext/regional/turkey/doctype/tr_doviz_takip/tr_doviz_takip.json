@@ -22,8 +22,10 @@
   "karsi_taraf_vergi_no",
   "belge_no",
   "column_break_2",
+  "company",
   "gider_hesabi",
   "gelir_hesabi",
+  "pozisyon_hesabi",
   "journal_entry",
   "aciklama"
  ],
@@ -109,6 +111,13 @@
    "fieldtype": "Column Break"
   },
   {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Şirket",
+   "options": "Company",
+   "reqd": 1
+  },
+  {
    "fieldname": "gider_hesabi",
    "fieldtype": "Link",
    "label": "Gider Hesabı",
@@ -118,6 +127,13 @@
    "fieldname": "gelir_hesabi",
    "fieldtype": "Link",
    "label": "Gelir Hesabı",
+   "options": "Account"
+  },
+  {
+   "description": "Dövizli varlık/kaynak (bilanço) hesabı; kur farkının karşı kaydı bu hesaba yapılır.",
+   "fieldname": "pozisyon_hesabi",
+   "fieldtype": "Link",
+   "label": "Döviz Pozisyon Hesabı",
    "options": "Account"
   },
   {
@@ -143,9 +159,9 @@
  "name": "TR Doviz Takip",
  "owner": "Administrator",
  "permissions": [
-  {"create": 1, "delete": 1, "email": 1, "print": 1, "read": 1, "report": 1, "role": "System Manager", "share": 1, "write": 1},
+  {"amend": 1, "cancel": 1, "create": 1, "delete": 1, "email": 1, "print": 1, "read": 1, "report": 1, "role": "System Manager", "share": 1, "submit": 1, "write": 1},
   {"create": 1, "read": 1, "role": "Muhasebe Uzmanı", "write": 1},
-  {"read": 1, "role": "Mali Müşavir"}
+  {"amend": 1, "cancel": 1, "read": 1, "role": "Mali Müşavir", "submit": 1, "write": 1}
  ],
  "quick_entry": 1,
  "search_fields": "islem_turu, doviz_cinsi",

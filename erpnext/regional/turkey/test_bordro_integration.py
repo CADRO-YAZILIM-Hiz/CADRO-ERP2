@@ -180,6 +180,9 @@ class TestBordroAccountingIntegration(IntegrationTestCase):
             bordro.insert(ignore_permissions=True)
             self.assertEqual(bordro.calisma_gunu, 27)
             self.assertEqual(bordro.sgk_matrah, 27000)
+            bordro.save(ignore_permissions=True)
+            self.assertEqual(bordro.calisma_gunu, 27)
+            self.assertEqual(bordro.ucretsiz_izin_gunu, 3)
             bordro.delete(ignore_permissions=True)
         finally:
             izin.delete(ignore_permissions=True)
@@ -227,7 +230,6 @@ class TestBordroAccountingIntegration(IntegrationTestCase):
             frappe.ValidationError,
             approve_bordro_second_level,
             "TEST-BORDRO-SUBMIT",
-            "Administrator",
         )
 
     def test_second_approval_cannot_be_repeated(self):
@@ -236,4 +238,4 @@ class TestBordroAccountingIntegration(IntegrationTestCase):
         frappe.db.set_value("TR Bordro", "TEST-BORDRO-SUBMIT", "approved_by", "System Manager")
         frappe.db.set_value("TR Bordro", "TEST-BORDRO-SUBMIT", "second_approved_by", "Administrator")
         with self.assertRaises(frappe.ValidationError):
-            approve_bordro_second_level("TEST-BORDRO-SUBMIT", "Administrator")
+            approve_bordro_second_level("TEST-BORDRO-SUBMIT")

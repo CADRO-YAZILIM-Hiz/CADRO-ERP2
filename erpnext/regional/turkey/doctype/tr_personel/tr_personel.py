@@ -20,9 +20,11 @@ class TRPersonel(Document):
 
 	def _validate_employee_company(self):
 		"""Prevent a TR Personel record from pointing across Company boundaries."""
-		if not self.employee or not self.company:
+		if not self.employee:
 			return
 		employee = frappe.db.get_value("Employee", self.employee, ["company", "department"], as_dict=True)
+		if not employee:
+			return
 		validate_personel_scope(self.company, self.departman, employee.company, employee.department)
 
 	def _validate_tc_kimlik(self):

@@ -16,12 +16,13 @@ class TestKdvIadeDoctype(IntegrationTestCase):
                 "doctype": "TR KDV Iade",
                 "company": "Faz 9 Bordro Company",
                 "donem": "2027-01-01",
-                "output_vat": 12000,
-                "input_vat": 7000,
+                "input_vat": 12000,
+                "eligible_refundable_vat": 5000,
                 "prior_refunds": 1000,
                 "requested_refund": 5000,
             }
         ).insert(ignore_permissions=True)
+        self.assertEqual(doc.output_vat, 0)
         self.assertEqual(doc.available_entitlement, 4000)
         self.assertEqual(doc.approved_amount, 4000)
         doc.delete(ignore_permissions=True)

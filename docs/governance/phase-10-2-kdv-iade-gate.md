@@ -9,7 +9,7 @@ KDV iade hakkı, mahsup durum geçişleri ve takip DocType’ı eklendi.
 
 ## Kanıt
 
-- Çıktı KDV - indirilecek KDV ile brüt iade hakkı hesaplanıyor.
+- Brüt iade hakkı, iade edilebilir KDV ile dönemde indirimle giderilemeyen KDV (indirilecek KDV - hesaplanan KDV) tutarlarından küçük olanıdır; ödenecek KDV bakiyesi iade hakkı doğurmaz.
 - Önceki iadeler düşülerek kullanılabilir hak hesaplanıyor.
 - Talep edilen tutar kullanılabilir hakkı aşamıyor.
 - Negatif parasal değerler reddediliyor.
@@ -17,7 +17,7 @@ KDV iade hakkı, mahsup durum geçişleri ve takip DocType’ı eklendi.
 - Reddedildi durumu terminal durum olarak uygulanıyor.
 - KDV iade testleri: `4/4` başarılı.
 - KDV iade DocType testleri: `2/2` başarılı.
-- Submitted Sales Invoice kayıtlarından şirket/dönem bazlı KDV kaynaklandırması eklendi.
+- Submitted Sales Invoice kayıtlarının 391 KDV hesap satırlarından (şirket para birimi, iade faturaları netleştirilerek) şirket/dönem bazlı KDV kaynaklandırması eklendi.
 - KDV kaynaklandırma testleri: `2/2` başarılı.
 
 ## Açıklar

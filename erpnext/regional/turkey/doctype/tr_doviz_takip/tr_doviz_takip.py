@@ -23,16 +23,7 @@ class TRDovizTakip(Document):
 		self._hesapla_tl_karsiligi()
 		self._kontrol_kur()
 		self._hesapla_kur_farki()
-
-
-def validate_doviz_report_permission(has_read_permission: bool | None = None) -> bool:
-	"""Return whether the current actor may read the exchange report."""
-	allowed = (
-		frappe.has_permission("TR Doviz Takip", "read")
-		if has_read_permission is None
-		else has_read_permission
-	)
-	return bool(allowed)
+		self._kontrol_hesaplar()
 
 	def _hesapla_tl_karsiligi(self):
 		"""Doviz tutari * kur = TL karsiligi."""
@@ -53,6 +44,20 @@ def validate_doviz_report_permission(has_read_permission: bool | None = None) ->
 		result = calculate_exchange_difference(self.doviz_tutari, self.doviz_kuru, degerleme_kuru)
 		self.kur_farki = result["difference"]
 
+	def _kontrol_hesaplar(self):
+		"""Hesaplar islem sirketine ait olmali; pozisyon hesabi bilanco hesabi olmali."""
+		for fieldname in ("gider_hesabi", "gelir_hesabi", "pozisyon_hesabi"):
+			account = self.get(fieldname)
+			if not account:
+				continue
+			details = frappe.db.get_value("Account", account, ["company", "root_type"], as_dict=True) or {}
+			if details.get("company") != self.company:
+				frappe.throw(_("{0} hesabı {1} şirketine ait değil.").format(account, self.company))
+			if fieldname == "pozisyon_hesabi" and details.get("root_type") not in ("Asset", "Liability"):
+				frappe.throw(_("Döviz pozisyon hesabı bir varlık veya kaynak (bilanço) hesabı olmalıdır."))
+		if self.pozisyon_hesabi and self.pozisyon_hesabi in (self.gider_hesabi, self.gelir_hesabi):
+			frappe.throw(_("Döviz pozisyon hesabı kur farkı gelir/gider hesabından farklı olmalıdır."))
+
 	def on_submit(self):
 		from erpnext.regional.turkey.doviz_degerleme import validate_exchange_submit_permission
 
@@ -71,7 +76,8 @@ def validate_doviz_report_permission(has_read_permission: bool | None = None) ->
 			valuation={"difference": self.kur_farki},
 			gain_account=gain_account,
 			loss_account=loss_account,
-			position_account=self.gider_hesabi or self.gelir_hesabi,
+			position_account=self.pozisyon_hesabi,
+			posting_date=self.islem_tarihi,
 		)
 		je.insert(ignore_permissions=True)
 		je.submit()
@@ -82,6 +88,16 @@ def validate_doviz_report_permission(has_read_permission: bool | None = None) ->
 			je = frappe.get_doc("Journal Entry", self.journal_entry)
 			if je.docstatus == 1:
 				je.cancel()
+
+
+def validate_doviz_report_permission(has_read_permission: bool | None = None) -> bool:
+	"""Return whether the current actor may read the exchange report."""
+	allowed = (
+		frappe.has_permission("TR Doviz Takip", "read")
+		if has_read_permission is None
+		else has_read_permission
+	)
+	return bool(allowed)
 
 
 @frappe.whitelist()
