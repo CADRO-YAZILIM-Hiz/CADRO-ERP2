@@ -9,12 +9,50 @@ from frappe.model.document import Document
 from frappe import _
 from frappe.utils import flt
 
+from erpnext.regional.turkey.gumruk_maliyet import calculate_allocated_costs
+
+
+def validate_gumruk_document_links(islem_tipi, purchase_invoice, sales_invoice):
+	if islem_tipi == "Ithalat" and not purchase_invoice:
+		frappe.throw(_("İthalat işleminde alış faturası bağlantısı zorunludur."), frappe.ValidationError)
+	if islem_tipi == "Ihracat" and not sales_invoice:
+		frappe.throw(_("İhracat işleminde satış faturası bağlantısı zorunludur."), frappe.ValidationError)
+
 
 class TRGumrukBeyani(Document):
 	"""Gumruk beyannamesi kaydi."""
 
 	def validate(self):
+		validate_gumruk_document_links(self.islem_tipi, self.purchase_invoice, self.sales_invoice)
+		self._hesapla_kalemler()
 		self._hesapla_toplam()
+
+	def _hesapla_kalemler(self):
+		if not self.kalemler:
+			return
+		for item in self.kalemler:
+			if flt(item.miktar) < 0 or flt(item.birim_fiyat) < 0 or flt(item.agirlik) < 0:
+				frappe.throw(_("Gümrük kalemlerinde miktar, birim fiyat ve ağırlık negatif olamaz."), frappe.ValidationError)
+			item.mal_bedeli = flt(flt(item.miktar or 1) * flt(item.birim_fiyat), 2)
+		allocated = calculate_allocated_costs(
+			[
+				{
+					"mal_bedeli": item.mal_bedeli,
+					"miktar": item.miktar,
+					"agirlik": item.agirlik,
+				}
+				for item in self.kalemler
+			],
+			self.navlun,
+			self.sigorta,
+			self.ardiye,
+			self.diger_masraflar,
+			self.maliyet_dagitim_yontemi or "Esit",
+		)
+		for item, values in zip(self.kalemler, allocated):
+			for fieldname in ("mal_bedeli", "navlun_payi", "sigorta_payi", "ardiye_payi", "diger_masraflar_payi", "toplam_maliyet"):
+				setattr(item, fieldname, values[fieldname])
+		self.mal_bedeli = flt(sum(item.mal_bedeli for item in self.kalemler), 2)
 
 	def _hesapla_toplam(self):
 		"""CIF maliyet ve genel toplam hesapla."""

@@ -224,6 +224,7 @@ def install_default_data_after_migrate():
 		"tr_denetim_iz_kaydi",
 		"tr_doviz_takip",
 		"tr_gumruk_beyani",
+		"tr_gumruk_kalemi",
 		"tr_vergi_takvimi",
 		"tr_kdv_iade",
 	):
