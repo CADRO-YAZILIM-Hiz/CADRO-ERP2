@@ -17,7 +17,7 @@ from __future__ import annotations
 import frappe
 from frappe.model.document import Document
 from frappe import _
-from frappe.utils import flt, get_first_day, get_last_day, formatdate
+from frappe.utils import cint, flt, get_first_day, get_last_day, formatdate
 
 
 # 2026 Yili Sabit Oranlar
@@ -52,10 +52,9 @@ def approve_bordro_second_level(bordro_name: str) -> None:
 	roles = frappe.get_roles(user)
 	if "System Manager" not in roles:
 		frappe.throw(_("İkinci bordro onayı için System Manager rolü gereklidir."), frappe.PermissionError)
-	bordro_name = frappe.db.get_value("TR Bordro", bordro_name, "name", for_update=True)
-	bordro = frappe.get_doc("TR Bordro", bordro_name)
-	if not frappe.has_permission("TR Bordro", "write", doc=bordro):
-		frappe.throw(_("Bu bordroyu ikinci onaylamaya yetkiniz yok."), frappe.PermissionError)
+	# Satiri kilitle: eszamanli iki onay ayni anda bos second_approved_by okuyamasin.
+	bordro = frappe.get_doc("TR Bordro", bordro_name, for_update=True)
+	bordro.check_permission("submit")
 	if bordro.docstatus != 1:
 		frappe.throw(_("İkinci onay yalnızca submit edilmiş bordroda verilebilir."))
 	if bordro.approved_by == user:
@@ -104,11 +103,11 @@ class TRBordro(Document):
 		"""Bordro iptal edildiginde muhasebe kaydini iptal et."""
 		if not str(self.cancellation_reason or "").strip():
 			frappe.throw(_("Bordro iptali için iptal nedeni girilmelidir."))
-		self._iptal_muhasebe_kaydi()
-		# Journal Entry'nin GL Entry satırları bordroya referans verir. Frappe'ın
-		# genel link kontrolü, bu kontrollü reversal tamamlandıktan sonra aynı
-		# bağlantıları iptal engeli olarak görmemelidir.
-		self.flags.ignore_links = True
+		if self._iptal_muhasebe_kaydi():
+			# Journal Entry'nin GL Entry satırları bordroya referans verir. Frappe'ın
+			# genel link kontrolü, bu kontrollü ve doğrulanmış reversal
+			# tamamlandıktan sonra aynı bağlantıları iptal engeli olarak görmemelidir.
+			self.flags.ignore_links = True
 
 	def _hesapla_bordro(self):
 		"""Brut ucretten net ucrete tum kesintileri hesapla."""
@@ -118,20 +117,24 @@ class TRBordro(Document):
 		personel = frappe.get_doc("TR Personel", self.personel)
 		self.brut_ucret = flt(personel.brut_ucret)
 
-		brut = self.brut_ucret
-		calisma_gunu = self.calisma_gunu or 30
+		# Puantaj bazi: onceki validate'te dusulen ucretsiz izin gunleri geri
+		# eklenerek kesintisiz gun sayisi elde edilir; boylece tekrarli kayit
+		# ve submit hesaplamalari ayni sonucu uretir (0 gun dahil).
+		if self.calisma_gunu is None or self.calisma_gunu == "":
+			puantaj_gunu = 30
+		else:
+			puantaj_gunu = cint(self.calisma_gunu) + cint(self.ucretsiz_izin_gunu)
 		period_start = str(self.donem)[:10]
 		period_end = str(get_last_day(self.donem))
 		from erpnext.regional.turkey.doctype.tr_izin.tr_izin import get_approved_unpaid_leave_days
 
 		unpaid_leave_days = get_approved_unpaid_leave_days(personel.name, period_start, period_end)
-		calisma_gunu = max(calisma_gunu - unpaid_leave_days, 0)
+		calisma_gunu = max(puantaj_gunu - unpaid_leave_days, 0)
 		self.calisma_gunu = calisma_gunu
+		self.ucretsiz_izin_gunu = puantaj_gunu - calisma_gunu
 
 		# Gunluk uzerinden hesaplama (eksik gun varsa)
-		gunluk_brut = brut / 30
-		donem_brutu = gunluk_brut * calisma_gunu
-		self.brut_ucret = flt(donem_brutu, 2)
+		donem_brutu = self._get_donem_brutu()
 
 		# SGK Matrahi (tavan kontrolu)
 		sgk_matrah = donem_brutu
@@ -177,6 +180,10 @@ class TRBordro(Document):
 		self.sgk_primi_toplam = flt(self.sgk_iscı_payi + sgk_isveren, 2)
 		self.issizlik_primi_toplam = flt(self.issizlik_iscı_payi + issizlik_isveren, 2)
 		self.isveren_maliyeti = flt(donem_brutu + sgk_isveren + issizlik_isveren, 2)
+
+	def _get_donem_brutu(self) -> float:
+		"""Calisilan gunlere gore hak edilen donem brut ucreti."""
+		return flt(self.brut_ucret) / 30 * cint(self.calisma_gunu)
 
 	def _hesapla_gelir_vergisi(self, matrah: float, personel_name: str) -> float:
 		"""Kumulatif gelir vergisi hesaplama."""
@@ -274,6 +281,7 @@ class TRBordro(Document):
 		# Muhasebe hesaplarini hesap planindan bul
 		acc = self._get_bordro_hesaplari(company)
 
+		donem_brutu = flt(self._get_donem_brutu(), 2)
 		sgk_isveren = flt(self.sgk_primi_toplam - self.sgk_iscı_payi, 2)
 		issizlik_isveren = flt(self.issizlik_primi_toplam - self.issizlik_iscı_payi, 2)
 
@@ -286,10 +294,10 @@ class TRBordro(Document):
 		accounts = []
 
 		# ---- BORC HESAPLARI (Gider) ----
-		# 632.01 Personel Ucret Giderleri = brut ucret
+		# 632.01 Personel Ucret Giderleri = calisilan gunlere gore donem brutu
 		accounts.append({
 			"account": acc["personel_ucret_gider"],
-			"debit_in_account_currency": self.brut_ucret,
+			"debit_in_account_currency": donem_brutu,
 			"credit_in_account_currency": 0,
 			"user_remark": f"Brüt ücret - {personel.ad_soyad}",
 			"reference_type": "TR Bordro",
@@ -387,14 +395,22 @@ class TRBordro(Document):
 				frappe._("Muhasebe kaydı oluşturulamadı: {0}").format(str(e))
 			)
 
-	def _iptal_muhasebe_kaydi(self):
-		"""Bordro iptal edildiginde ilgili Journal Entry'i iptal et."""
-		if self.journal_entry:
-			je = frappe.get_doc("Journal Entry", self.journal_entry)
-			if je.docstatus == 1:
-				je.cancel()
-			if frappe.db.get_value("Journal Entry", self.journal_entry, "docstatus") == 1:
-				frappe.throw(_("Bordro muhasebe kaydı iptal edilemedi."))
+	def _iptal_muhasebe_kaydi(self) -> bool:
+		"""Bordro iptal edildiginde ilgili Journal Entry'i iptal et.
+
+		Iptal hatalari yukari iletilir. Bagli kaydin iptal edildigi dogrulanirsa
+		True dondurur; bagli kayit yoksa False dondurur.
+		"""
+		if not self.journal_entry:
+			return False
+		je = frappe.get_doc("Journal Entry", self.journal_entry)
+		if je.docstatus == 1:
+			je.cancel()
+		if frappe.db.get_value("Journal Entry", je.name, "docstatus") != 2:
+			frappe.throw(
+				_("Bordroya bağlı muhasebe kaydı ({0}) iptal edilemedi; bordro iptal edilemez.").format(je.name)
+			)
+		return True
 
 	def _get_company(self) -> str:
 		"""Sirket adini personelden veya varsayilan olarak al."""

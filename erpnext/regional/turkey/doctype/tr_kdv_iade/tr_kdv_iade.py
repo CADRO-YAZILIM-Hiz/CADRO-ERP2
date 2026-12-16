@@ -16,19 +16,25 @@ class TRKdvIade(Document):
             period_end = get_last_day(self.donem)
             invoice_rows = frappe.db.sql(
                 """
-                SELECT docstatus, posting_date, company, total_taxes_and_charges AS vat
-                FROM `tabSales Invoice`
-                WHERE company = %s AND docstatus = 1
-                AND posting_date BETWEEN %s AND %s
+                SELECT si.name, si.docstatus, si.posting_date, si.company, si.is_return,
+                    COALESCE(SUM(stc.base_tax_amount_after_discount_amount), 0) AS vat
+                FROM `tabSales Invoice` si
+                INNER JOIN `tabSales Taxes and Charges` stc
+                    ON stc.parent = si.name AND stc.parenttype = 'Sales Invoice'
+                INNER JOIN `tabAccount` acc ON acc.name = stc.account_head
+                WHERE si.company = %s AND si.docstatus = 1
+                AND si.posting_date BETWEEN %s AND %s
+                AND acc.account_number LIKE '391%%'
+                GROUP BY si.name, si.docstatus, si.posting_date, si.company, si.is_return
                 """,
                 (self.company, period_start, period_end),
                 as_dict=True,
             )
-            if invoice_rows:
-                self.output_vat = sum_invoice_vat(invoice_rows, self.company, str(self.donem)[:7])
+            self.output_vat = sum_invoice_vat(invoice_rows, self.company, str(period_start)[:7])
         result = calculate_refund_entitlement(
-            self.output_vat,
+            self.output_vat or 0,
             self.input_vat,
+            self.eligible_refundable_vat or 0,
             self.prior_refunds or 0,
             self.requested_refund,
         )
@@ -39,7 +45,11 @@ class TRKdvIade(Document):
             frappe.throw(_("Onaylanan tutar kullanılabilir hakkı aşamaz."))
 
     def before_save(self):
-        if self.has_value_changed("status") and not self.is_new():
+        if self.is_new():
+            if (self.status or "Taslak") != "Taslak":
+                frappe.throw(_("Yeni KDV iadesi kaydı Taslak durumunda oluşturulmalıdır."))
+            self.status = "Taslak"
+        elif self.has_value_changed("status"):
             previous = self.get_db_value("status") or "Taslak"
             self.status = transition_status(previous, self.status)
         if self.status == "Mahsup Edildi" and not self.offset_date:
@@ -55,5 +65,6 @@ def approve_kdv_iade(name: str) -> None:
     if "Mali Müşavir" not in frappe.get_roles() and "System Manager" not in frappe.get_roles():
         frappe.throw(_("KDV iadesi onayı için Mali Müşavir veya System Manager rolü gereklidir."), frappe.PermissionError)
     doc = frappe.get_doc("TR KDV Iade", name)
+    doc.check_permission("write")
     doc.status = transition_status(doc.status, "Onaylandı")
-    doc.save(ignore_permissions=True)
+    doc.save()

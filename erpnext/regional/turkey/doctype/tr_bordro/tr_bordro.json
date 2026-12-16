@@ -13,6 +13,7 @@
   "durum",
   "column_break_1",
   "calisma_gunu",
+  "ucretsiz_izin_gunu",
   "odeme_tarihi",
   "section_break_bordro",
   "brut_ucret",
@@ -73,6 +74,13 @@
    "fieldname": "calisma_gunu",
    "fieldtype": "Int",
    "label": "Çalışma Günü"
+  },
+  {
+   "description": "Onaylı ücretsiz izin nedeniyle puantajdan düşülen gün sayısı",
+   "fieldname": "ucretsiz_izin_gunu",
+   "fieldtype": "Int",
+   "label": "Ücretsiz İzin Günü",
+   "read_only": 1
   },
   {
    "fieldname": "odeme_tarihi",
@@ -203,6 +211,7 @@
      "read_only": 1
     },
     {
+     "allow_on_submit": 1,
      "fieldname": "cancellation_reason",
      "fieldtype": "Small Text",
      "label": "İptal Nedeni"
@@ -226,9 +235,9 @@
  "name": "TR Bordro",
  "owner": "Administrator",
  "permissions": [
-  {"create": 1, "delete": 1, "email": 1, "print": 1, "read": 1, "report": 1, "role": "System Manager", "share": 1, "write": 1},
+  {"amend": 1, "cancel": 1, "create": 1, "delete": 1, "email": 1, "print": 1, "read": 1, "report": 1, "role": "System Manager", "share": 1, "submit": 1, "write": 1},
   {"create": 1, "read": 1, "role": "Muhasebe Uzmanı", "write": 1},
-  {"read": 1, "role": "Mali Müşavir"}
+  {"amend": 1, "cancel": 1, "read": 1, "role": "Mali Müşavir", "submit": 1, "write": 1}
  ],
  "quick_entry": 0,
  "search_fields": "personel, donem",

@@ -180,6 +180,9 @@ class TestBordroAccountingIntegration(IntegrationTestCase):
             bordro.insert(ignore_permissions=True)
             self.assertEqual(bordro.calisma_gunu, 27)
             self.assertEqual(bordro.sgk_matrah, 27000)
+            bordro.save(ignore_permissions=True)
+            self.assertEqual(bordro.calisma_gunu, 27)
+            self.assertEqual(bordro.ucretsiz_izin_gunu, 3)
             bordro.delete(ignore_permissions=True)
         finally:
             izin.delete(ignore_permissions=True)

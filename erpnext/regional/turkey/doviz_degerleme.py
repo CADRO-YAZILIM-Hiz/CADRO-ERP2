@@ -22,7 +22,8 @@ def _money(value: float | int) -> Decimal:
 
 
 def _rate(value: float | int) -> Decimal:
-    return Decimal(str(value)).quantize(Decimal("0.000001"), rounding=ROUND_HALF_UP)
+    """Keep the full exchange-rate precision; only TL amounts are rounded."""
+    return Decimal(str(value))
 
 
 def calculate_exchange_difference(
@@ -62,6 +63,8 @@ def build_exchange_journal_entry(
     account = gain_account if difference > 0 else loss_account
     if not company or not account or not position_account:
         raise DovizDegerlemeError("Kur farkı muhasebesi için şirket ve hesap gereklidir.")
+    if account == position_account:
+        raise DovizDegerlemeError("Kur farkı hesabı ile döviz pozisyon hesabı farklı olmalıdır.")
     je = frappe.new_doc("Journal Entry")
     je.company = company
     je.posting_date = posting_date or frappe.utils.today()
