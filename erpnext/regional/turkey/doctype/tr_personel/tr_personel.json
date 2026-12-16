@@ -26,6 +26,7 @@
   "adres",
   "section_break_is",
   "departman",
+    "company",
   "unvan",
   "yonetici",
   "column_break_3",
@@ -143,6 +144,13 @@
    "label": "Departman",
    "options": "Department"
   },
+    {
+     "fieldname": "company",
+     "fieldtype": "Link",
+     "label": "Şirket",
+     "options": "Company",
+     "description": "Personelin bordro ve muhasebe şirketi"
+    },
   {
    "fieldname": "unvan",
    "fieldtype": "Link",

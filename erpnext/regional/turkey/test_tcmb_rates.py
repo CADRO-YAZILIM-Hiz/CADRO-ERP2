@@ -171,3 +171,36 @@ class TestTCMBRatesDry(IntegrationTestCase):
 		# Minimal geçerli XML
 		elem = fromstring("<Currency></Currency>")
 		self.assertIsNone(_get_float(elem, "ForexBuying"))
+
+	def test_parse_tcmb_xml_is_deterministic_without_network(self):
+		from erpnext.regional.turkey.tcmb_rates import parse_tcmb_xml
+
+		xml = b'<Tarih_Date Date="12/16/2026"><Currency CurrencyCode="USD"><ForexBuying>34.50</ForexBuying><ForexSelling>34.60</ForexSelling></Currency></Tarih_Date>'
+		root, bulletin_date = parse_tcmb_xml(xml)
+		self.assertEqual(bulletin_date.isoformat(), "2026-12-16")
+		self.assertEqual(root.find("Currency").get("CurrencyCode"), "USD")
+
+	def test_fetch_bytes_retries_transient_network_failures(self):
+		from erpnext.regional.turkey.tcmb_rates import fetch_tcmb_xml_bytes
+
+		calls = {"count": 0}
+
+		def flaky_open(*args, **kwargs):
+			calls["count"] += 1
+			if calls["count"] < 3:
+				raise OSError("temporary network failure")
+
+			class Response:
+				def __enter__(self):
+					return self
+
+				def __exit__(self, *exc):
+					return False
+
+				def read(self):
+					return b"<Tarih_Date Date='12/16/2026'/>"
+
+			return Response()
+
+		self.assertIn(b"Tarih_Date", fetch_tcmb_xml_bytes(opener=flaky_open, retries=3, backoff=0))
+		self.assertEqual(calls["count"], 3)

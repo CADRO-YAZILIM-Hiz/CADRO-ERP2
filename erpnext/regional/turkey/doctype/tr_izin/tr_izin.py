@@ -115,6 +115,8 @@ class TRIzin(Document):
 @frappe.whitelist()
 def get_personel_izin_ozeti(personel: str) -> dict:
 	"""Personelin izin ozetini dondur."""
+	if not frappe.has_permission("TR Personel", "read", doc=personel):
+		frappe.throw(_("Bu personelin izin özetini okumaya yetkiniz yok."), frappe.PermissionError)
 	yil_basi = str(today())[:4] + "-01-01"
 	yil_sonu = str(today())[:4] + "-12-31"
 
@@ -135,16 +137,23 @@ def get_personel_izin_ozeti(personel: str) -> dict:
 	# Diger izinler
 	diger = frappe.db.sql(
 		"""
-		SELECT izin_tipi, COALESCE(SUM(izin_gun_sayisi), 0) as gun
+		SELECT izin_tipi,
+			COALESCE(SUM(
+				DATEDIFF(
+					LEAST(bitis_tarihi, %s),
+					GREATEST(baslangic_tarihi, %s)
+				) + 1
+			), 0) as gun
 		FROM `tabTR Izin`
 		WHERE personel = %s
 			AND izin_tipi != 'Yillik Izin'
 			AND durum IN ('Onaylandı', 'Kullanıldı')
-			AND baslangic_tarihi BETWEEN %s AND %s
+			AND baslangic_tarihi <= %s
+			AND bitis_tarihi >= %s
 			AND docstatus < 2
 		GROUP BY izin_tipi
 		""",
-		(personel, yil_basi, yil_sonu),
+		(yil_sonu, yil_basi, personel, yil_sonu, yil_basi),
 		as_dict=True,
 	)
 
@@ -154,3 +163,50 @@ def get_personel_izin_ozeti(personel: str) -> dict:
 			{"tip": d.izin_tipi, "gun": int(d.gun)} for d in diger
 		],
 	}
+
+
+def get_approved_leave_days(personel: str, period_start: str, period_end: str) -> int:
+	"""Return approved leave days intersecting a payroll period."""
+	rows = frappe.db.sql(
+		"""
+		SELECT baslangic_tarihi, bitis_tarihi
+		FROM `tabTR Izin`
+		WHERE personel = %s
+			AND durum IN ('Onaylandı', 'Kullanıldı')
+			AND docstatus < 2
+			AND baslangic_tarihi <= %s
+			AND bitis_tarihi >= %s
+		""",
+		(personel, period_end, period_start),
+		as_dict=True,
+	)
+	start = getdate(period_start)
+	end = getdate(period_end)
+	return sum(
+		(date_diff(min(getdate(row.bitis_tarihi), end), max(getdate(row.baslangic_tarihi), start)) + 1)
+		for row in rows
+	)
+
+
+def get_approved_unpaid_leave_days(personel: str, period_start: str, period_end: str) -> int:
+	"""Return approved unpaid leave days intersecting a payroll period."""
+	rows = frappe.db.sql(
+		"""
+		SELECT baslangic_tarihi, bitis_tarihi
+		FROM `tabTR Izin`
+		WHERE personel = %s
+			AND izin_tipi = 'Ucretsiz Izin'
+			AND durum IN ('Onaylandı', 'Kullanıldı')
+			AND docstatus < 2
+			AND baslangic_tarihi <= %s
+			AND bitis_tarihi >= %s
+		""",
+		(personel, period_end, period_start),
+		as_dict=True,
+	)
+	start = getdate(period_start)
+	end = getdate(period_end)
+	return sum(
+		(date_diff(min(getdate(row.bitis_tarihi), end), max(getdate(row.baslangic_tarihi), start)) + 1)
+		for row in rows
+	)

@@ -202,9 +202,42 @@ def get_custom_fields():
 
 
 def install_default_data_after_migrate():
-	"""Called from after_migrate hook: loads Turkish bank formats and reconciliation
-	rules after every migrate run. Safe to call repeatedly — each function checks for
-	existence before inserting."""
+	"""Load Turkish regional DocTypes and default data after every migrate.
+
+	The Turkey-specific DocTypes live below ``regional/turkey/doctype`` while the
+	module registry exposes the parent ``Regional`` module. Frappe's normal
+	module walk therefore does not discover these files on a fresh site. Reload
+	them explicitly so a new site gets the same metadata as an existing site.
+	Every operation is idempotent and safe to repeat during migration.
+	"""
+	from frappe.modules.import_file import import_file_by_path
+
+	for doctype in (
+		"tr_personel",
+		"tr_bordro",
+		"tr_yevmiye_numarasi",
+		"tr_izin",
+		"tr_stopaj",
+		"tr_bildirim",
+		"tr_butce",
+		"tr_butce_kalemi",
+		"tr_denetim_iz_kaydi",
+		"tr_doviz_takip",
+		"tr_gumruk_beyani",
+		"tr_vergi_takvimi",
+		"tr_kdv_iade",
+	):
+		try:
+			doctype_path = frappe.get_app_path(
+				"erpnext", "regional", "turkey", "doctype", doctype, f"{doctype}.json"
+			)
+			import_file_by_path(doctype_path, force=True, ignore_version=True)
+			frappe.db.commit()
+		except Exception:
+			frappe.log_error(
+				frappe.get_traceback(),
+				f"Türkiye DocType yüklenemedi: {doctype}",
+			)
 	try:
 		install_banka_formatlari()
 	except Exception:

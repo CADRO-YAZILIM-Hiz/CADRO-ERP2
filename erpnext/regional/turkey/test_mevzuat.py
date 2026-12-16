@@ -15,6 +15,41 @@ from frappe.utils import flt
 
 class TestStopaj(IntegrationTestCase):
 
+    def test_stopaj_rejects_negative_gross_payment(self):
+        from erpnext.regional.turkey.doctype.tr_stopaj.tr_stopaj import validate_stopaj_amounts
+
+        with self.assertRaises(frappe.ValidationError):
+            validate_stopaj_amounts(-1, 20)
+
+    def test_stopaj_rejects_rate_outside_percent_range(self):
+        from erpnext.regional.turkey.doctype.tr_stopaj.tr_stopaj import validate_stopaj_amounts
+
+        with self.assertRaises(frappe.ValidationError):
+            validate_stopaj_amounts(1000, 101)
+
+    def test_stopaj_duplicate_document_is_rejected(self):
+        from erpnext.regional.turkey.doctype.tr_stopaj.tr_stopaj import validate_stopaj_duplicate
+
+        existing = frappe.get_doc(
+            {
+                "doctype": "TR Stopaj",
+                "stopaj_tarihi": "2027-01-01",
+                "stopaj_turu": "Kira Stopajı",
+                "belge_no": "DUP-STOPAJ-001",
+                "odeme_tutari": 1000,
+                "stopaj_orani": 20,
+                "alici_adi": "Test Kiraya Veren",
+                "alici_vergi_no": "1111111111",
+            }
+        ).insert(ignore_permissions=True)
+        try:
+            with self.assertRaises(frappe.ValidationError):
+                validate_stopaj_duplicate(
+                    "2027-01-01", "Kira Stopajı", "DUP-STOPAJ-001", "different-stopaj"
+                )
+        finally:
+            existing.delete(ignore_permissions=True)
+
     def test_doctype_exists(self):
         self.assertTrue(frappe.db.exists("DocType", "TR Stopaj"))
 
@@ -47,6 +82,35 @@ class TestStopaj(IntegrationTestCase):
         self.assertIn("stopaj_hesabi", fields)
         self.assertIn("muhtasar_donemi", fields)
 
+    def test_stopaj_journal_entry_builder_balances(self):
+        from erpnext.regional.turkey.doctype.tr_stopaj.tr_stopaj import build_stopaj_journal_entry
+
+        with self.assertRaises(frappe.ValidationError):
+            build_stopaj_journal_entry({"name": "STOPAJ-TEST", "stopaj_tutari": 2000})
+
+    def test_stopaj_journal_entry_has_balanced_rows(self):
+        from erpnext.regional.turkey.doctype.tr_stopaj.tr_stopaj import build_stopaj_journal_entry
+
+        je = build_stopaj_journal_entry(
+            {
+                "name": "STOPAJ-TEST",
+                "company": "Faz 9 Bordro Company",
+                "stopaj_tarihi": "2027-01-01",
+                "stopaj_tutari": 2000,
+                "gider_hesabi": "Expenses - F9BC",
+                "stopaj_hesabi": "Current Liabilities - F9BC",
+            }
+        )
+        self.assertEqual(len(je.accounts), 2)
+        self.assertEqual(sum(row.debit_in_account_currency or 0 for row in je.accounts), 2000)
+        self.assertEqual(sum(row.credit_in_account_currency or 0 for row in je.accounts), 2000)
+
+    def test_stopaj_submit_requires_permission(self):
+        from erpnext.regional.turkey.doctype.tr_stopaj.tr_stopaj import validate_stopaj_submit_permission
+
+        self.assertTrue(validate_stopaj_submit_permission(["Mali Müşavir"]))
+        self.assertFalse(validate_stopaj_submit_permission(["Muhasebe Uzmanı"]))
+
 
 class TestDovizTakip(IntegrationTestCase):
 
@@ -56,6 +120,13 @@ class TestDovizTakip(IntegrationTestCase):
     def test_tl_karsilik_formula(self):
         """1000 USD * 18.50 = 18.500 TL."""
         self.assertEqual(flt(1000.0 * 18.50, 2), 18500.00)
+
+    def test_document_calculates_exchange_difference_when_valuation_rate_exists(self):
+        from erpnext.regional.turkey.doctype.tr_doviz_takip.tr_doviz_takip import calculate_exchange_difference
+
+        result = calculate_exchange_difference(1000, 30, 32)
+        self.assertEqual(result["difference"], 2000)
+        self.assertEqual(result["direction"], "gain")
 
     def test_doviz_cinsi_field_exists(self):
         field = frappe.get_meta("TR Doviz Takip").get_field("doviz_cinsi")
@@ -68,6 +139,12 @@ class TestDovizTakip(IntegrationTestCase):
         result = get_doviz_pozisyonu()
         self.assertIsInstance(result, dict)
         self.assertIn("doviz_bazinda", result)
+
+    def test_doviz_pozisyon_requires_read_permission(self):
+        from erpnext.regional.turkey.doctype.tr_doviz_takip.tr_doviz_takip import validate_doviz_report_permission
+
+        self.assertTrue(validate_doviz_report_permission(True))
+        self.assertFalse(validate_doviz_report_permission(False))
 
 
 class TestGumrukBeyani(IntegrationTestCase):

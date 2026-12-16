@@ -32,7 +32,12 @@
   "issizlik_primi_toplam",
   "isveren_maliyeti",
   "column_break_5",
-  "aciklama"
+    "aciklama",
+    "approved_by",
+    "approved_at",
+    "second_approved_by",
+    "second_approved_at",
+    "cancellation_reason"
  ],
  "fields": [
   {
@@ -171,6 +176,37 @@
    "fieldtype": "Small Text",
    "label": "Açıklama"
   },
+    {
+     "fieldname": "approved_by",
+     "fieldtype": "Link",
+     "label": "Onaylayan",
+     "options": "User",
+     "read_only": 1
+    },
+    {
+     "fieldname": "approved_at",
+     "fieldtype": "Datetime",
+     "label": "Onay Zamanı",
+     "read_only": 1
+    },
+    {
+     "fieldname": "second_approved_by",
+     "fieldtype": "Link",
+     "label": "İkinci Onaylayan",
+     "options": "User",
+     "read_only": 1
+    },
+    {
+     "fieldname": "second_approved_at",
+     "fieldtype": "Datetime",
+     "label": "İkinci Onay Zamanı",
+     "read_only": 1
+    },
+    {
+     "fieldname": "cancellation_reason",
+     "fieldtype": "Small Text",
+     "label": "İptal Nedeni"
+    },
   {
    "fieldname": "journal_entry",
    "fieldtype": "Link",
@@ -181,6 +217,7 @@
   }
  ],
  "index_web_pages_for_search": 0,
+ "is_submittable": 1,
  "istable": 0,
  "links": [],
  "modified": "2026-11-29 00:00:00.000000",

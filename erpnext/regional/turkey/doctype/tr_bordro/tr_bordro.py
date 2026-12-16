@@ -39,10 +39,47 @@ ASGARI_UCRET_BRUT = 26005.50
 SGK_TAVAN = ASGARI_UCRET_BRUT * 7.5
 
 
+def validate_bordro_submit_permission(roles: list[str] | None = None) -> bool:
+	"""Return whether roles may approve and submit a Turkish payroll record."""
+	roles = roles or frappe.get_roles(frappe.session.user)
+	return bool({"Mali Müşavir", "System Manager"}.intersection(roles))
+
+
+@frappe.whitelist()
+def approve_bordro_second_level(bordro_name: str, acting_user: str | None = None) -> None:
+	"""Record independent System Manager approval for a submitted payroll."""
+	user = acting_user or frappe.session.user
+	roles = frappe.get_roles(user)
+	if "System Manager" not in roles:
+		frappe.throw(_("İkinci bordro onayı için System Manager rolü gereklidir."), frappe.PermissionError)
+	bordro = frappe.get_doc("TR Bordro", bordro_name)
+	if bordro.docstatus != 1:
+		frappe.throw(_("İkinci onay yalnızca submit edilmiş bordroda verilebilir."))
+	if bordro.approved_by == user:
+		frappe.throw(_("İkinci onay ilk onaylayandan farklı bir kullanıcı tarafından verilmelidir."))
+	if bordro.second_approved_by:
+		frappe.throw(_("Bordro zaten ikinci kez onaylanmış."))
+	bordro.db_set("second_approved_by", user)
+	bordro.db_set("second_approved_at", frappe.utils.now_datetime())
+
+
+def validate_bordro_personel_access(personel: str, has_read_permission: bool | None = None) -> None:
+	"""Ensure the current actor may read the linked personnel record."""
+	allowed = (
+		frappe.has_permission("TR Personel", "read", doc=personel)
+		if has_read_permission is None
+		else has_read_permission
+	)
+	if not allowed:
+		frappe.throw(_("Bu personelin bordrosuna erişmeye yetkiniz yok."), frappe.PermissionError)
+
+
 class TRBordro(Document):
 	"""Turk bordro hesaplama."""
 
 	def validate(self):
+		if self.personel:
+			validate_bordro_personel_access(self.personel)
 		if self.durum == "Taslak" and (self.brut_ucret or 0) == 0:
 			self._hesapla_bordro()
 		elif self.durum == "Taslak":
@@ -51,11 +88,24 @@ class TRBordro(Document):
 
 	def on_submit(self):
 		"""Bordro onaylandiginda muhasebe kaydini olustur."""
+		if not validate_bordro_submit_permission():
+			frappe.throw(
+				_("Bordro onayı için Mali Müşavir veya System Manager rolü gereklidir."),
+				frappe.PermissionError,
+			)
+		self.db_set("approved_by", frappe.session.user)
+		self.db_set("approved_at", frappe.utils.now_datetime())
 		self._olustur_muhasebe_kaydi()
 
 	def on_cancel(self):
 		"""Bordro iptal edildiginde muhasebe kaydini iptal et."""
+		if not str(self.cancellation_reason or "").strip():
+			frappe.throw(_("Bordro iptali için iptal nedeni girilmelidir."))
 		self._iptal_muhasebe_kaydi()
+		# Journal Entry'nin GL Entry satırları bordroya referans verir. Frappe'ın
+		# genel link kontrolü, bu kontrollü reversal tamamlandıktan sonra aynı
+		# bağlantıları iptal engeli olarak görmemelidir.
+		self.flags.ignore_links = True
 
 	def _hesapla_bordro(self):
 		"""Brut ucretten net ucrete tum kesintileri hesapla."""
@@ -67,6 +117,13 @@ class TRBordro(Document):
 
 		brut = self.brut_ucret
 		calisma_gunu = self.calisma_gunu or 30
+		period_start = str(self.donem)[:10]
+		period_end = str(get_last_day(self.donem))
+		from erpnext.regional.turkey.doctype.tr_izin.tr_izin import get_approved_unpaid_leave_days
+
+		unpaid_leave_days = get_approved_unpaid_leave_days(personel.name, period_start, period_end)
+		calisma_gunu = max(calisma_gunu - unpaid_leave_days, 0)
+		self.calisma_gunu = calisma_gunu
 
 		# Gunluk uzerinden hesaplama (eksik gun varsa)
 		gunluk_brut = brut / 30
@@ -343,6 +400,10 @@ class TRBordro(Document):
 		personel = frappe.get_doc("TR Personel", self.personel)
 		if personel.get("company"):
 			return personel.company
+		if personel.get("employee"):
+			employee_company = frappe.db.get_value("Employee", personel.employee, "company")
+			if employee_company:
+				return employee_company
 		return frappe.defaults.get_user_default("Company") or frappe.get_all("Company", limit=1)[0].name
 
 	def _get_bordro_hesaplari(self, company: str) -> dict:

@@ -22,6 +22,7 @@ Kullanım:
 from __future__ import annotations
 
 import logging
+import time
 from datetime import date, datetime
 from xml.etree import ElementTree  # nosec B408 - mitigated by Python 3.11+ XML vulnerability fixes
 
@@ -153,11 +154,32 @@ def _fetch_and_parse_xml() -> tuple[ElementTree.Element, date | None]:
 	Returns:
 		(root_element, bulletin_date)
 	"""
+	xml_bytes = fetch_tcmb_xml_bytes()
+
+	return parse_tcmb_xml(xml_bytes)
+
+
+def fetch_tcmb_xml_bytes(opener=None, retries: int = 3, backoff: float = 1.0) -> bytes:
+	"""Fetch TCMB XML bytes with bounded retry/backoff behavior."""
 	import urllib.request
 
-	with urllib.request.urlopen(TCMB_TODAY_URL, timeout=15) as response:
-		xml_bytes = response.read()
+	open_url = opener or urllib.request.urlopen
+	last_error = None
+	for attempt in range(max(1, retries)):
+		try:
+			with open_url(TCMB_TODAY_URL, timeout=15) as response:
+				return response.read()
+		except (OSError, TimeoutError) as error:
+			last_error = error
+			if attempt + 1 < max(1, retries) and backoff > 0:
+				time.sleep(backoff * (2**attempt))
+	if last_error:
+		raise last_error
+	raise OSError("TCMB XML alınamadı.")
 
+
+def parse_tcmb_xml(xml_bytes: bytes) -> tuple[ElementTree.Element, date | None]:
+	"""Parse TCMB XML bytes without performing network I/O."""
 	# TCMB XML'i ISO-8859-9 (Türkçe) karakter kodlaması kullanır
 	try:
 		xml_text = xml_bytes.decode("iso-8859-9")

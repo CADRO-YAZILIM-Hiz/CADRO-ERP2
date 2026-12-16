@@ -13,6 +13,8 @@ from frappe.model.document import Document
 from frappe import _
 from frappe.utils import flt, getdate, formatdate
 
+from erpnext.regional.turkey.doviz_degerleme import calculate_exchange_difference
+
 
 class TRDovizTakip(Document):
 	"""Dovizli islem kaydi."""
@@ -20,6 +22,17 @@ class TRDovizTakip(Document):
 	def validate(self):
 		self._hesapla_tl_karsiligi()
 		self._kontrol_kur()
+		self._hesapla_kur_farki()
+
+
+def validate_doviz_report_permission(has_read_permission: bool | None = None) -> bool:
+	"""Return whether the current actor may read the exchange report."""
+	allowed = (
+		frappe.has_permission("TR Doviz Takip", "read")
+		if has_read_permission is None
+		else has_read_permission
+	)
+	return bool(allowed)
 
 	def _hesapla_tl_karsiligi(self):
 		"""Doviz tutari * kur = TL karsiligi."""
@@ -32,6 +45,44 @@ class TRDovizTakip(Document):
 		if flt(self.doviz_tutari) <= 0:
 			frappe.throw(_("Döviz tutarı 0'dan büyük olmalıdır."))
 
+	def _hesapla_kur_farki(self):
+		"""Calculate valuation difference when a valuation rate is supplied."""
+		degerleme_kuru = flt(self.get("degerleme_kuru"))
+		if not degerleme_kuru:
+			return
+		result = calculate_exchange_difference(self.doviz_tutari, self.doviz_kuru, degerleme_kuru)
+		self.kur_farki = result["difference"]
+
+	def on_submit(self):
+		from erpnext.regional.turkey.doviz_degerleme import validate_exchange_submit_permission
+
+		if not validate_exchange_submit_permission():
+			frappe.throw(_("Döviz değerleme onayı için Mali Müşavir veya System Manager rolü gereklidir."), frappe.PermissionError)
+		if self.journal_entry:
+			frappe.throw(_("Bu döviz işlemi için zaten muhasebe kaydı var."))
+		if not flt(self.kur_farki):
+			return
+		gain_account = self.gelir_hesabi if self.kur_farki > 0 else None
+		loss_account = self.gider_hesabi if self.kur_farki < 0 else None
+		from erpnext.regional.turkey.doviz_degerleme import build_exchange_journal_entry
+
+		je = build_exchange_journal_entry(
+			company=self.company,
+			valuation={"difference": self.kur_farki},
+			gain_account=gain_account,
+			loss_account=loss_account,
+			position_account=self.gider_hesabi or self.gelir_hesabi,
+		)
+		je.insert(ignore_permissions=True)
+		je.submit()
+		self.db_set("journal_entry", je.name)
+
+	def on_cancel(self):
+		if self.journal_entry:
+			je = frappe.get_doc("Journal Entry", self.journal_entry)
+			if je.docstatus == 1:
+				je.cancel()
+
 
 @frappe.whitelist()
 def get_doviz_pozisyonu(doviz_cinsi: str | None = None) -> dict:
@@ -43,6 +94,8 @@ def get_doviz_pozisyonu(doviz_cinsi: str | None = None) -> dict:
 			"toplam_tl_karsilik": ...
 		}
 	"""
+	if not validate_doviz_report_permission():
+		frappe.throw(_("Döviz pozisyon raporuna erişmeye yetkiniz yok."), frappe.PermissionError)
 	filters = "WHERE docstatus < 2"
 	params = []
 
