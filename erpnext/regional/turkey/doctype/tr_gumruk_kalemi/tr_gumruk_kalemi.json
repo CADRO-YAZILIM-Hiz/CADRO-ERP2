@@ -1,0 +1,20 @@
+{
+ "doctype": "DocType",
+ "istable": 1,
+ "module": "Regional",
+ "name": "TR Gumruk Kalemi",
+ "fields": [
+  {"fieldname":"mal_kodu","fieldtype":"Data","label":"Mal Kodu","in_list_view":1},
+  {"fieldname":"aciklama","fieldtype":"Data","label":"Açıklama","in_list_view":1},
+  {"fieldname":"miktar","fieldtype":"Float","label":"Miktar","default":"1","reqd":1,"in_list_view":1},
+  {"fieldname":"birim_fiyat","fieldtype":"Currency","label":"Birim Fiyat","in_list_view":1},
+  {"fieldname":"agirlik","fieldtype":"Float","label":"Ağırlık (kg)","in_list_view":1},
+  {"fieldname":"mal_bedeli","fieldtype":"Currency","label":"Mal Bedeli","read_only":1,"in_list_view":1},
+  {"fieldname":"navlun_payi","fieldtype":"Currency","label":"Navlun Payı","read_only":1},
+  {"fieldname":"sigorta_payi","fieldtype":"Currency","label":"Sigorta Payı","read_only":1},
+  {"fieldname":"ardiye_payi","fieldtype":"Currency","label":"Ardiye Payı","read_only":1},
+  {"fieldname":"diger_masraflar_payi","fieldtype":"Currency","label":"Diğer Masraflar Payı","read_only":1},
+  {"fieldname":"toplam_maliyet","fieldtype":"Currency","label":"Toplam Maliyet","read_only":1}
+ ],
+ "permissions": []
+}

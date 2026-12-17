@@ -20,11 +20,13 @@ class TestTCMBRates(IntegrationTestCase):
 		# Test için gerekli para birimlerinin var olduğundan emin ol
 		for code in ("USD", "EUR", "TRY"):
 			if not frappe.db.exists("Currency", code):
-				frappe.get_doc({
-					"doctype": "Currency",
-					"currency_name": code,
-					"enabled": 1,
-				}).insert(ignore_permissions=True)
+				frappe.get_doc(
+					{
+						"doctype": "Currency",
+						"currency_name": code,
+						"enabled": 1,
+					}
+				).insert(ignore_permissions=True)
 				frappe.db.commit()
 
 	def test_module_imports(self):
@@ -33,6 +35,7 @@ class TestTCMBRates(IntegrationTestCase):
 			TCMB_CURRENCY_MAP,
 			fetch_tcmb_rates,
 		)
+
 		self.assertIsInstance(TCMB_CURRENCY_MAP, dict)
 		self.assertIn("USD", TCMB_CURRENCY_MAP)
 		self.assertIn("EUR", TCMB_CURRENCY_MAP)
@@ -85,6 +88,7 @@ class TestTCMBRates(IntegrationTestCase):
 	def test_get_attr_and_get_float_helpers(self):
 		"""XML yardımcı fonksiyonları doğru çalışır."""
 		from xml.etree.ElementTree import fromstring
+
 		from erpnext.regional.turkey.tcmb_rates import _get_attr, _get_float
 
 		xml = '<Currency CurrencyCode="USD"><ForexBuying>35.1234</ForexBuying></Currency>'
@@ -99,11 +103,7 @@ class TestTCMBRates(IntegrationTestCase):
 		"""Canlı TCMB'den çekince Currency Exchange kayıtları oluşur."""
 		from erpnext.regional.turkey.tcmb_rates import (
 			fetch_tcmb_rates,
-			_already_fetched_today,
 		)
-
-		# Mevcut durumda bugün kayıt var mı?
-		had_today = _already_fetched_today(getdate(nowdate()))
 
 		# Force fetch (aynı gün varsa bile tekrar dene)
 		try:
@@ -119,10 +119,12 @@ class TestTCMBRates(IntegrationTestCase):
 		self.assertTrue(result["date"])
 
 		# USD→TRY kuru kaydedilmiş olmalı
-		self.assertTrue(frappe.db.exists(
-			"Currency Exchange",
-			{"from_currency": "USD", "to_currency": "TRY", "date": result["date"]},
-		))
+		self.assertTrue(
+			frappe.db.exists(
+				"Currency Exchange",
+				{"from_currency": "USD", "to_currency": "TRY", "date": result["date"]},
+			)
+		)
 
 	def test_hook_registration(self):
 		"""fetch_tcmb_rates hooks.py'de daily scheduler'da kayıtlı."""
@@ -140,8 +142,7 @@ class TestTCMBRates(IntegrationTestCase):
 		if not daily_jobs:
 			self.skipTest("scheduler_events hook'lari yuklenmemis")
 
-		self.assertIn(hook_path, daily_jobs,
-			f"TCMB job {hook_path} hooks.py daily listesinde kayıtlı olmalı")
+		self.assertIn(hook_path, daily_jobs, f"TCMB job {hook_path} hooks.py daily listesinde kayıtlı olmalı")
 
 
 class TestTCMBRatesDry(IntegrationTestCase):
@@ -149,6 +150,7 @@ class TestTCMBRatesDry(IntegrationTestCase):
 
 	def test_currency_map_keys_are_uppercase(self):
 		from erpnext.regional.turkey.tcmb_rates import TCMB_CURRENCY_MAP
+
 		for code in TCMB_CURRENCY_MAP:
 			self.assertEqual(code, code.upper(), f"{code} büyük harf olmalı")
 
@@ -166,8 +168,42 @@ class TestTCMBRatesDry(IntegrationTestCase):
 	def test_empty_xml_handling(self):
 		"""Boş/hatalı XML parse edilmeye çalışıldığında exception fırlatır."""
 		from xml.etree.ElementTree import fromstring
+
 		from erpnext.regional.turkey.tcmb_rates import _get_float
 
 		# Minimal geçerli XML
 		elem = fromstring("<Currency></Currency>")
 		self.assertIsNone(_get_float(elem, "ForexBuying"))
+
+	def test_parse_tcmb_xml_is_deterministic_without_network(self):
+		from erpnext.regional.turkey.tcmb_rates import parse_tcmb_xml
+
+		xml = b'<Tarih_Date Date="12/16/2026"><Currency CurrencyCode="USD"><ForexBuying>34.50</ForexBuying><ForexSelling>34.60</ForexSelling></Currency></Tarih_Date>'
+		root, bulletin_date = parse_tcmb_xml(xml)
+		self.assertEqual(bulletin_date.isoformat(), "2026-12-16")
+		self.assertEqual(root.find("Currency").get("CurrencyCode"), "USD")
+
+	def test_fetch_bytes_retries_transient_network_failures(self):
+		from erpnext.regional.turkey.tcmb_rates import fetch_tcmb_xml_bytes
+
+		calls = {"count": 0}
+
+		def flaky_open(*args, **kwargs):
+			calls["count"] += 1
+			if calls["count"] < 3:
+				raise OSError("temporary network failure")
+
+			class Response:
+				def __enter__(self):
+					return self
+
+				def __exit__(self, *exc):
+					return False
+
+				def read(self):
+					return b"<Tarih_Date Date='12/16/2026'/>"
+
+			return Response()
+
+		self.assertIn(b"Tarih_Date", fetch_tcmb_xml_bytes(opener=flaky_open, retries=3, backoff=0))
+		self.assertEqual(calls["count"], 3)

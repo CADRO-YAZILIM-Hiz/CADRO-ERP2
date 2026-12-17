@@ -13,6 +13,7 @@
   "durum",
   "column_break_1",
   "calisma_gunu",
+  "ucretsiz_izin_gunu",
   "odeme_tarihi",
   "section_break_bordro",
   "brut_ucret",
@@ -32,7 +33,12 @@
   "issizlik_primi_toplam",
   "isveren_maliyeti",
   "column_break_5",
-  "aciklama"
+    "aciklama",
+    "approved_by",
+    "approved_at",
+    "second_approved_by",
+    "second_approved_at",
+    "cancellation_reason"
  ],
  "fields": [
   {
@@ -68,6 +74,13 @@
    "fieldname": "calisma_gunu",
    "fieldtype": "Int",
    "label": "Çalışma Günü"
+  },
+  {
+   "description": "Onaylı ücretsiz izin nedeniyle puantajdan düşülen gün sayısı",
+   "fieldname": "ucretsiz_izin_gunu",
+   "fieldtype": "Int",
+   "label": "Ücretsiz İzin Günü",
+   "read_only": 1
   },
   {
    "fieldname": "odeme_tarihi",
@@ -171,6 +184,38 @@
    "fieldtype": "Small Text",
    "label": "Açıklama"
   },
+    {
+     "fieldname": "approved_by",
+     "fieldtype": "Link",
+     "label": "Onaylayan",
+     "options": "User",
+     "read_only": 1
+    },
+    {
+     "fieldname": "approved_at",
+     "fieldtype": "Datetime",
+     "label": "Onay Zamanı",
+     "read_only": 1
+    },
+    {
+     "fieldname": "second_approved_by",
+     "fieldtype": "Link",
+     "label": "İkinci Onaylayan",
+     "options": "User",
+     "read_only": 1
+    },
+    {
+     "fieldname": "second_approved_at",
+     "fieldtype": "Datetime",
+     "label": "İkinci Onay Zamanı",
+     "read_only": 1
+    },
+    {
+     "allow_on_submit": 1,
+     "fieldname": "cancellation_reason",
+     "fieldtype": "Small Text",
+     "label": "İptal Nedeni"
+    },
   {
    "fieldname": "journal_entry",
    "fieldtype": "Link",
@@ -181,6 +226,7 @@
   }
  ],
  "index_web_pages_for_search": 0,
+ "is_submittable": 1,
  "istable": 0,
  "links": [],
  "modified": "2026-11-29 00:00:00.000000",
@@ -189,9 +235,9 @@
  "name": "TR Bordro",
  "owner": "Administrator",
  "permissions": [
-  {"create": 1, "delete": 1, "email": 1, "print": 1, "read": 1, "report": 1, "role": "System Manager", "share": 1, "write": 1},
+  {"amend": 1, "cancel": 1, "create": 1, "delete": 1, "email": 1, "print": 1, "read": 1, "report": 1, "role": "System Manager", "share": 1, "submit": 1, "write": 1},
   {"create": 1, "read": 1, "role": "Muhasebe Uzmanı", "write": 1},
-  {"read": 1, "role": "Mali Müşavir"}
+  {"amend": 1, "cancel": 1, "read": 1, "role": "Mali Müşavir", "submit": 1, "write": 1}
  ],
  "quick_entry": 0,
  "search_fields": "personel, donem",

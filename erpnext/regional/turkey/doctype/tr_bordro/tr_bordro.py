@@ -15,20 +15,19 @@ Brut ucretten yasal kesintileri hesaplar:
 from __future__ import annotations
 
 import frappe
-from frappe.model.document import Document
 from frappe import _
-from frappe.utils import flt, get_first_day, get_last_day, formatdate
-
+from frappe.model.document import Document
+from frappe.utils import cint, flt, formatdate, get_first_day, get_last_day
 
 # 2026 Yili Sabit Oranlar
-SGK_ISCI_ORANI = 0.14       # %14
-SGK_ISVEREN_ORANI = 0.205    # %20,5 (kisa vadeli %2 + uzun vadeli %11 + genel %7,5)
-ISSIZLIK_ISCI = 0.01         # %1
-ISSIZLIK_ISVEREN = 0.02      # %2
-DAMGA_VERGISI = 0.00759      # %0,759
+SGK_ISCI_ORANI = 0.14  # %14
+SGK_ISVEREN_ORANI = 0.205  # %20,5 (kisa vadeli %2 + uzun vadeli %11 + genel %7,5)
+ISSIZLIK_ISCI = 0.01  # %1
+ISSIZLIK_ISVEREN = 0.02  # %2
+DAMGA_VERGISI = 0.00759  # %0,759
 GELIR_VERGISI_DILIMLERI = [
-	(158000, 0.15),   # 158.000 TL'ye kadar %15
-	(330000, 0.20),   # 330.000 TL'ye kadar %20
+	(158000, 0.15),  # 158.000 TL'ye kadar %15
+	(330000, 0.20),  # 330.000 TL'ye kadar %20
 	(1200000, 0.27),  # 1.200.000 TL'ye kadar %27
 	(4300000, 0.35),  # 4.300.000 TL'ye kadar %35
 	(float("inf"), 0.40),  # Üstü %40
@@ -39,10 +38,49 @@ ASGARI_UCRET_BRUT = 26005.50
 SGK_TAVAN = ASGARI_UCRET_BRUT * 7.5
 
 
+def validate_bordro_submit_permission(roles: list[str] | None = None) -> bool:
+	"""Return whether roles may approve and submit a Turkish payroll record."""
+	roles = roles or frappe.get_roles(frappe.session.user)
+	return bool({"Mali Müşavir", "System Manager"}.intersection(roles))
+
+
+@frappe.whitelist()
+def approve_bordro_second_level(bordro_name: str) -> None:
+	"""Record independent System Manager approval for a submitted payroll."""
+	user = frappe.session.user
+	roles = frappe.get_roles(user)
+	if "System Manager" not in roles:
+		frappe.throw(_("İkinci bordro onayı için System Manager rolü gereklidir."), frappe.PermissionError)
+	# Satiri kilitle: eszamanli iki onay ayni anda bos second_approved_by okuyamasin.
+	bordro = frappe.get_doc("TR Bordro", bordro_name, for_update=True)
+	bordro.check_permission("submit")
+	if bordro.docstatus != 1:
+		frappe.throw(_("İkinci onay yalnızca submit edilmiş bordroda verilebilir."))
+	if bordro.approved_by == user:
+		frappe.throw(_("İkinci onay ilk onaylayandan farklı bir kullanıcı tarafından verilmelidir."))
+	if bordro.second_approved_by:
+		frappe.throw(_("Bordro zaten ikinci kez onaylanmış."))
+	bordro.db_set("second_approved_by", user)
+	bordro.db_set("second_approved_at", frappe.utils.now_datetime())
+
+
+def validate_bordro_personel_access(personel: str, has_read_permission: bool | None = None) -> None:
+	"""Ensure the current actor may read the linked personnel record."""
+	allowed = (
+		frappe.has_permission("TR Personel", "read", doc=personel)
+		if has_read_permission is None
+		else has_read_permission
+	)
+	if not allowed:
+		frappe.throw(_("Bu personelin bordrosuna erişmeye yetkiniz yok."), frappe.PermissionError)
+
+
 class TRBordro(Document):
 	"""Turk bordro hesaplama."""
 
 	def validate(self):
+		if self.personel:
+			validate_bordro_personel_access(self.personel)
 		if self.durum == "Taslak" and (self.brut_ucret or 0) == 0:
 			self._hesapla_bordro()
 		elif self.durum == "Taslak":
@@ -51,11 +89,24 @@ class TRBordro(Document):
 
 	def on_submit(self):
 		"""Bordro onaylandiginda muhasebe kaydini olustur."""
+		if not validate_bordro_submit_permission():
+			frappe.throw(
+				_("Bordro onayı için Mali Müşavir veya System Manager rolü gereklidir."),
+				frappe.PermissionError,
+			)
+		self.db_set("approved_by", frappe.session.user)
+		self.db_set("approved_at", frappe.utils.now_datetime())
 		self._olustur_muhasebe_kaydi()
 
 	def on_cancel(self):
 		"""Bordro iptal edildiginde muhasebe kaydini iptal et."""
-		self._iptal_muhasebe_kaydi()
+		if not str(self.cancellation_reason or "").strip():
+			frappe.throw(_("Bordro iptali için iptal nedeni girilmelidir."))
+		if self._iptal_muhasebe_kaydi():
+			# Journal Entry'nin GL Entry satırları bordroya referans verir. Frappe'ın
+			# genel link kontrolü, bu kontrollü ve doğrulanmış reversal
+			# tamamlandıktan sonra aynı bağlantıları iptal engeli olarak görmemelidir.
+			self.flags.ignore_links = True
 
 	def _hesapla_bordro(self):
 		"""Brut ucretten net ucrete tum kesintileri hesapla."""
@@ -65,12 +116,24 @@ class TRBordro(Document):
 		personel = frappe.get_doc("TR Personel", self.personel)
 		self.brut_ucret = flt(personel.brut_ucret)
 
-		brut = self.brut_ucret
-		calisma_gunu = self.calisma_gunu or 30
+		# Puantaj bazi: onceki validate'te dusulen ucretsiz izin gunleri geri
+		# eklenerek kesintisiz gun sayisi elde edilir; boylece tekrarli kayit
+		# ve submit hesaplamalari ayni sonucu uretir (0 gun dahil).
+		if self.calisma_gunu is None or self.calisma_gunu == "":
+			puantaj_gunu = 30
+		else:
+			puantaj_gunu = cint(self.calisma_gunu) + cint(self.ucretsiz_izin_gunu)
+		period_start = str(self.donem)[:10]
+		period_end = str(get_last_day(self.donem))
+		from erpnext.regional.turkey.doctype.tr_izin.tr_izin import get_approved_unpaid_leave_days
+
+		unpaid_leave_days = get_approved_unpaid_leave_days(personel.name, period_start, period_end)
+		calisma_gunu = max(puantaj_gunu - unpaid_leave_days, 0)
+		self.calisma_gunu = calisma_gunu
+		self.ucretsiz_izin_gunu = puantaj_gunu - calisma_gunu
 
 		# Gunluk uzerinden hesaplama (eksik gun varsa)
-		gunluk_brut = brut / 30
-		donem_brutu = gunluk_brut * calisma_gunu
+		donem_brutu = self._get_donem_brutu()
 
 		# SGK Matrahi (tavan kontrolu)
 		sgk_matrah = donem_brutu
@@ -99,11 +162,7 @@ class TRBordro(Document):
 
 		# Toplam kesinti
 		toplam_kesinti = (
-			self.sgk_iscı_payi
-			+ self.issizlik_iscı_payi
-			+ self.gelir_vergisi
-			+ self.damga_vergisi
-			- self.agi
+			self.sgk_iscı_payi + self.issizlik_iscı_payi + self.gelir_vergisi + self.damga_vergisi - self.agi
 		)
 		self.toplam_kesinti = flt(toplam_kesinti, 2)
 
@@ -117,14 +176,18 @@ class TRBordro(Document):
 		self.issizlik_primi_toplam = flt(self.issizlik_iscı_payi + issizlik_isveren, 2)
 		self.isveren_maliyeti = flt(donem_brutu + sgk_isveren + issizlik_isveren, 2)
 
+	def _get_donem_brutu(self) -> float:
+		"""Calisilan gunlere gore hak edilen donem brut ucreti."""
+		return flt(self.brut_ucret) / 30 * cint(self.calisma_gunu)
+
 	def _hesapla_gelir_vergisi(self, matrah: float, personel_name: str) -> float:
 		"""Kumulatif gelir vergisi hesaplama."""
 		# Yil icinde onceki bordrolarin GV matrahini topla
 		yil_basi = str(self.donem)[:4] + "-01-01"
-		ay_sonu = str(self.donem)[:4] + "-12-31"
 
-		onceki_matrah = frappe.db.sql(
-			"""
+		onceki_matrah = (
+			frappe.db.sql(
+				"""
 			SELECT COALESCE(SUM(gelir_vergisi_matrah), 0)
 			FROM `tabTR Bordro`
 			WHERE personel = %s
@@ -133,8 +196,10 @@ class TRBordro(Document):
 				AND name != %s
 				AND docstatus < 2
 			""",
-			(personel_name, yil_basi, str(self.donem), self.name or ""),
-		)[0][0] or 0
+				(personel_name, yil_basi, str(self.donem), self.name or ""),
+			)[0][0]
+			or 0
+		)
 
 		kumulatif = flt(onceki_matrah) + matrah
 
@@ -213,6 +278,7 @@ class TRBordro(Document):
 		# Muhasebe hesaplarini hesap planindan bul
 		acc = self._get_bordro_hesaplari(company)
 
+		donem_brutu = flt(self._get_donem_brutu(), 2)
 		sgk_isveren = flt(self.sgk_primi_toplam - self.sgk_iscı_payi, 2)
 		issizlik_isveren = flt(self.issizlik_primi_toplam - self.issizlik_iscı_payi, 2)
 
@@ -225,86 +291,102 @@ class TRBordro(Document):
 		accounts = []
 
 		# ---- BORC HESAPLARI (Gider) ----
-		# 632.01 Personel Ucret Giderleri = brut ucret
-		accounts.append({
-			"account": acc["personel_ucret_gider"],
-			"debit_in_account_currency": self.brut_ucret,
-			"credit_in_account_currency": 0,
-			"user_remark": f"Brüt ücret - {personel.ad_soyad}",
-			"reference_type": "TR Bordro",
-			"reference_name": self.name,
-		})
+		# 632.01 Personel Ucret Giderleri = calisilan gunlere gore donem brutu
+		accounts.append(
+			{
+				"account": acc["personel_ucret_gider"],
+				"debit_in_account_currency": donem_brutu,
+				"credit_in_account_currency": 0,
+				"user_remark": f"Brüt ücret - {personel.ad_soyad}",
+				"reference_type": "TR Bordro",
+				"reference_name": self.name,
+			}
+		)
 
 		# 632.02 SGK Isveren Primi Giderleri
-		accounts.append({
-			"account": acc["sgk_isveren_gider"],
-			"debit_in_account_currency": sgk_isveren,
-			"credit_in_account_currency": 0,
-			"user_remark": f"SGK işveren payı (%20.5) - {personel.ad_soyad}",
-			"reference_type": "TR Bordro",
-			"reference_name": self.name,
-		})
+		accounts.append(
+			{
+				"account": acc["sgk_isveren_gider"],
+				"debit_in_account_currency": sgk_isveren,
+				"credit_in_account_currency": 0,
+				"user_remark": f"SGK işveren payı (%20.5) - {personel.ad_soyad}",
+				"reference_type": "TR Bordro",
+				"reference_name": self.name,
+			}
+		)
 
 		# 632.03 Issizlik Isveren Primi Giderleri
-		accounts.append({
-			"account": acc["issizlik_isveren_gider"],
-			"debit_in_account_currency": issizlik_isveren,
-			"credit_in_account_currency": 0,
-			"user_remark": f"İşsizlik işveren payı (%2) - {personel.ad_soyad}",
-			"reference_type": "TR Bordro",
-			"reference_name": self.name,
-		})
+		accounts.append(
+			{
+				"account": acc["issizlik_isveren_gider"],
+				"debit_in_account_currency": issizlik_isveren,
+				"credit_in_account_currency": 0,
+				"user_remark": f"İşsizlik işveren payı (%2) - {personel.ad_soyad}",
+				"reference_type": "TR Bordro",
+				"reference_name": self.name,
+			}
+		)
 
 		# ---- ALACAK HESAPLARI (Borc) ----
 		# 360.01 SGK Primleri = SGK isci + isveren
-		accounts.append({
-			"account": acc["sgk_borcu"],
-			"debit_in_account_currency": 0,
-			"credit_in_account_currency": self.sgk_primi_toplam,
-			"user_remark": f"SGK primi (işçi {self.sgk_iscı_payi} + işveren {sgk_isveren})",
-			"reference_type": "TR Bordro",
-			"reference_name": self.name,
-		})
+		accounts.append(
+			{
+				"account": acc["sgk_borcu"],
+				"debit_in_account_currency": 0,
+				"credit_in_account_currency": self.sgk_primi_toplam,
+				"user_remark": f"SGK primi (işçi {self.sgk_iscı_payi} + işveren {sgk_isveren})",
+				"reference_type": "TR Bordro",
+				"reference_name": self.name,
+			}
+		)
 
 		# 360.02 Issizlik Primleri = issizlik isci + isveren
-		accounts.append({
-			"account": acc["issizlik_borcu"],
-			"debit_in_account_currency": 0,
-			"credit_in_account_currency": self.issizlik_primi_toplam,
-			"user_remark": f"İşsizlik primi (işçi {self.issizlik_iscı_payi} + işveren {issizlik_isveren})",
-			"reference_type": "TR Bordro",
-			"reference_name": self.name,
-		})
+		accounts.append(
+			{
+				"account": acc["issizlik_borcu"],
+				"debit_in_account_currency": 0,
+				"credit_in_account_currency": self.issizlik_primi_toplam,
+				"user_remark": f"İşsizlik primi (işçi {self.issizlik_iscı_payi} + işveren {issizlik_isveren})",
+				"reference_type": "TR Bordro",
+				"reference_name": self.name,
+			}
+		)
 
 		# 360.03 Gelir Vergisi
-		accounts.append({
-			"account": acc["gelir_vergisi_borcu"],
-			"debit_in_account_currency": 0,
-			"credit_in_account_currency": self.gelir_vergisi,
-			"user_remark": f"Gelir vergisi - {personel.ad_soyad}",
-			"reference_type": "TR Bordro",
-			"reference_name": self.name,
-		})
+		accounts.append(
+			{
+				"account": acc["gelir_vergisi_borcu"],
+				"debit_in_account_currency": 0,
+				"credit_in_account_currency": self.gelir_vergisi,
+				"user_remark": f"Gelir vergisi - {personel.ad_soyad}",
+				"reference_type": "TR Bordro",
+				"reference_name": self.name,
+			}
+		)
 
 		# 360.04 Damga Vergisi
-		accounts.append({
-			"account": acc["damga_vergisi_borcu"],
-			"debit_in_account_currency": 0,
-			"credit_in_account_currency": self.damga_vergisi,
-			"user_remark": f"Damga vergisi (%0,759) - {personel.ad_soyad}",
-			"reference_type": "TR Bordro",
-			"reference_name": self.name,
-		})
+		accounts.append(
+			{
+				"account": acc["damga_vergisi_borcu"],
+				"debit_in_account_currency": 0,
+				"credit_in_account_currency": self.damga_vergisi,
+				"user_remark": f"Damga vergisi (%0,759) - {personel.ad_soyad}",
+				"reference_type": "TR Bordro",
+				"reference_name": self.name,
+			}
+		)
 
 		# 335.01 Personele Borclar = net ucret
-		accounts.append({
-			"account": acc["personele_borclar"],
-			"debit_in_account_currency": 0,
-			"credit_in_account_currency": self.net_ucret,
-			"user_remark": f"Net ücret - {personel.ad_soyad}",
-			"reference_type": "TR Bordro",
-			"reference_name": self.name,
-		})
+		accounts.append(
+			{
+				"account": acc["personele_borclar"],
+				"debit_in_account_currency": 0,
+				"credit_in_account_currency": self.net_ucret,
+				"user_remark": f"Net ücret - {personel.ad_soyad}",
+				"reference_type": "TR Bordro",
+				"reference_name": self.name,
+			}
+		)
 
 		je.set("accounts", accounts)
 
@@ -322,27 +404,36 @@ class TRBordro(Document):
 				f"Bordro JE olusturulamadi: {je_title}",
 				str(e),
 			)
-			frappe.throw(
-				frappe._("Muhasebe kaydı oluşturulamadı: {0}").format(str(e))
-			)
+			frappe.throw(frappe._("Muhasebe kaydı oluşturulamadı: {0}").format(str(e)))
 
-	def _iptal_muhasebe_kaydi(self):
-		"""Bordro iptal edildiginde ilgili Journal Entry'i iptal et."""
-		if self.journal_entry:
-			try:
-				je = frappe.get_doc("Journal Entry", self.journal_entry)
-				if je.docstatus == 1:
-					je.cancel()
-				elif je.docstatus == 2:
-					pass  # Zaten iptal edilmis
-			except Exception:
-				pass  # JE silinmis olabilir
+	def _iptal_muhasebe_kaydi(self) -> bool:
+		"""Bordro iptal edildiginde ilgili Journal Entry'i iptal et.
+
+		Iptal hatalari yukari iletilir. Bagli kaydin iptal edildigi dogrulanirsa
+		True dondurur; bagli kayit yoksa False dondurur.
+		"""
+		if not self.journal_entry:
+			return False
+		je = frappe.get_doc("Journal Entry", self.journal_entry)
+		if je.docstatus == 1:
+			je.cancel()
+		if frappe.db.get_value("Journal Entry", je.name, "docstatus") != 2:
+			frappe.throw(
+				_("Bordroya bağlı muhasebe kaydı ({0}) iptal edilemedi; bordro iptal edilemez.").format(
+					je.name
+				)
+			)
+		return True
 
 	def _get_company(self) -> str:
 		"""Sirket adini personelden veya varsayilan olarak al."""
 		personel = frappe.get_doc("TR Personel", self.personel)
 		if personel.get("company"):
 			return personel.company
+		if personel.get("employee"):
+			employee_company = frappe.db.get_value("Employee", personel.employee, "company")
+			if employee_company:
+				return employee_company
 		return frappe.defaults.get_user_default("Company") or frappe.get_all("Company", limit=1)[0].name
 
 	def _get_bordro_hesaplari(self, company: str) -> dict:
@@ -364,7 +455,9 @@ class TRBordro(Document):
 		return {
 			"personel_ucret_gider": _ensure_account(company, "632.01", "Personel Ücret Giderleri", "Expense"),
 			"sgk_isveren_gider": _ensure_account(company, "632.02", "SGK İşveren Primi Giderleri", "Expense"),
-			"issizlik_isveren_gider": _ensure_account(company, "632.03", "İşsizlik İşveren Primi Giderleri", "Expense"),
+			"issizlik_isveren_gider": _ensure_account(
+				company, "632.03", "İşsizlik İşveren Primi Giderleri", "Expense"
+			),
 			"sgk_borcu": _ensure_account(company, "360.01", "Ödenecek SGK Primleri", "Liability"),
 			"issizlik_borcu": _ensure_account(company, "360.02", "Ödenecek İşsizlik Primleri", "Liability"),
 			"gelir_vergisi_borcu": _ensure_account(company, "360.03", "Ödenecek Gelir Vergisi", "Liability"),
@@ -377,7 +470,7 @@ def _ensure_account(company: str, number: str, name: str, root_type: str) -> str
 	"""Hesap planinda hesap numarasini bul, yoksa uyari logla.
 
 	Returns:
-		Hesap adi (name) — frappe.get_doc icin kullanilabilir.
+	        Hesap adi (name) — frappe.get_doc icin kullanilabilir.
 	"""
 	account_name = frappe.db.get_value(
 		"Account",
@@ -402,14 +495,14 @@ def get_yillik_bordro_ozeti(personel: str, yil: str) -> dict:
 	"""Bir personelin yillik bordro ozetini dondur.
 
 	Returns:
-		{
-			"aylar": [...],
-			"brut_toplam": ...,
-			"net_toplam": ...,
-			"sgk_toplam": ...,
-			"gv_toplam": ...,
-			"damga_toplam": ...,
-		}
+	        {
+	                "aylar": [...],
+	                "brut_toplam": ...,
+	                "net_toplam": ...,
+	                "sgk_toplam": ...,
+	                "gv_toplam": ...,
+	                "damga_toplam": ...,
+	        }
 	"""
 	bordrolar = frappe.db.get_all(
 		"TR Bordro",
@@ -418,8 +511,16 @@ def get_yillik_bordro_ozeti(personel: str, yil: str) -> dict:
 			"donem": ["between", [f"{yil}-01-01", f"{yil}-12-31"]],
 			"docstatus": ["<", 2],
 		},
-		fields=["donem", "brut_ucret", "net_ucret", "sgk_iscı_payi",
-				"gelir_vergisi", "damga_vergisi", "toplam_kesinti", "durum"],
+		fields=[
+			"donem",
+			"brut_ucret",
+			"net_ucret",
+			"sgk_iscı_payi",
+			"gelir_vergisi",
+			"damga_vergisi",
+			"toplam_kesinti",
+			"durum",
+		],
 		order_by="donem ASC",
 	)
 
@@ -433,12 +534,14 @@ def get_yillik_bordro_ozeti(personel: str, yil: str) -> dict:
 	}
 
 	for b in bordrolar:
-		result["aylar"].append({
-			"ay": formatdate(b.donem, "MM/yyyy"),
-			"brut": flt(b.brut_ucret, 2),
-			"net": flt(b.net_ucret, 2),
-			"durum": b.durum,
-		})
+		result["aylar"].append(
+			{
+				"ay": formatdate(b.donem, "MM/yyyy"),
+				"brut": flt(b.brut_ucret, 2),
+				"net": flt(b.net_ucret, 2),
+				"durum": b.durum,
+			}
+		)
 		result["brut_toplam"] += flt(b.brut_ucret)
 		result["net_toplam"] += flt(b.net_ucret)
 		result["sgk_toplam"] += flt(b.sgk_iscı_payi)

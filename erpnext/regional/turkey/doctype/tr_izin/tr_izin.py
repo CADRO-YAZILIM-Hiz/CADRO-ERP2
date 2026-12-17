@@ -12,9 +12,9 @@
 from __future__ import annotations
 
 import frappe
-from frappe.model.document import Document
 from frappe import _
-from frappe.utils import flt, getdate, date_diff, add_days, add_years, today
+from frappe.model.document import Document
+from frappe.utils import add_days, add_years, date_diff, flt, getdate, today
 
 
 class TRIzin(Document):
@@ -79,8 +79,9 @@ class TRIzin(Document):
 		yil_basi = str(self.baslangic_tarihi)[:4] + "-01-01"
 		yil_sonu = str(self.baslangic_tarihi)[:4] + "-12-31"
 
-		kullanilan = frappe.db.sql(
-			"""
+		kullanilan = (
+			frappe.db.sql(
+				"""
 			SELECT COALESCE(SUM(izin_gun_sayisi), 0)
 			FROM `tabTR Izin`
 			WHERE personel = %s
@@ -90,8 +91,10 @@ class TRIzin(Document):
 				AND name != %s
 				AND docstatus < 2
 			""",
-			(self.personel, yil_basi, yil_sonu, self.name or ""),
-		)[0][0] or 0
+				(self.personel, yil_basi, yil_sonu, self.name or ""),
+			)[0][0]
+			or 0
+		)
 
 		self.kullanilan_izin = int(kullanilan)
 		self.kalan_izin = max(self.hak_edilen_izin - self.kullanilan_izin, 0)
@@ -115,12 +118,15 @@ class TRIzin(Document):
 @frappe.whitelist()
 def get_personel_izin_ozeti(personel: str) -> dict:
 	"""Personelin izin ozetini dondur."""
+	if not frappe.has_permission("TR Personel", "read", doc=personel):
+		frappe.throw(_("Bu personelin izin özetini okumaya yetkiniz yok."), frappe.PermissionError)
 	yil_basi = str(today())[:4] + "-01-01"
 	yil_sonu = str(today())[:4] + "-12-31"
 
 	# Yillik izin kullanim
-	yillik = frappe.db.sql(
-		"""
+	yillik = (
+		frappe.db.sql(
+			"""
 		SELECT COALESCE(SUM(izin_gun_sayisi), 0)
 		FROM `tabTR Izin`
 		WHERE personel = %s
@@ -129,28 +135,85 @@ def get_personel_izin_ozeti(personel: str) -> dict:
 			AND baslangic_tarihi BETWEEN %s AND %s
 			AND docstatus < 2
 		""",
-		(personel, yil_basi, yil_sonu),
-	)[0][0] or 0
+			(personel, yil_basi, yil_sonu),
+		)[0][0]
+		or 0
+	)
 
 	# Diger izinler
 	diger = frappe.db.sql(
 		"""
-		SELECT izin_tipi, COALESCE(SUM(izin_gun_sayisi), 0) as gun
+		SELECT izin_tipi,
+			COALESCE(SUM(
+				DATEDIFF(
+					LEAST(bitis_tarihi, %s),
+					GREATEST(baslangic_tarihi, %s)
+				) + 1
+			), 0) as gun
 		FROM `tabTR Izin`
 		WHERE personel = %s
 			AND izin_tipi != 'Yillik Izin'
 			AND durum IN ('Onaylandı', 'Kullanıldı')
-			AND baslangic_tarihi BETWEEN %s AND %s
+			AND baslangic_tarihi <= %s
+			AND bitis_tarihi >= %s
 			AND docstatus < 2
 		GROUP BY izin_tipi
 		""",
-		(personel, yil_basi, yil_sonu),
+		(yil_sonu, yil_basi, personel, yil_sonu, yil_basi),
 		as_dict=True,
 	)
 
 	return {
 		"yillik_kullanilan": int(yillik),
-		"diger_izinler": [
-			{"tip": d.izin_tipi, "gun": int(d.gun)} for d in diger
-		],
+		"diger_izinler": [{"tip": d.izin_tipi, "gun": int(d.gun)} for d in diger],
 	}
+
+
+def get_approved_leave_days(personel: str, period_start: str, period_end: str) -> int:
+	"""Return approved leave days intersecting a payroll period."""
+	rows = frappe.db.sql(
+		"""
+		SELECT baslangic_tarihi, bitis_tarihi
+		FROM `tabTR Izin`
+		WHERE personel = %s
+			AND durum IN ('Onaylandı', 'Kullanıldı')
+			AND docstatus < 2
+			AND baslangic_tarihi <= %s
+			AND bitis_tarihi >= %s
+		""",
+		(personel, period_end, period_start),
+		as_dict=True,
+	)
+	return _count_unique_leave_days(rows, period_start, period_end)
+
+
+def get_approved_unpaid_leave_days(personel: str, period_start: str, period_end: str) -> int:
+	"""Return approved unpaid leave days intersecting a payroll period."""
+	rows = frappe.db.sql(
+		"""
+		SELECT baslangic_tarihi, bitis_tarihi
+		FROM `tabTR Izin`
+		WHERE personel = %s
+			AND izin_tipi = 'Ucretsiz Izin'
+			AND durum IN ('Onaylandı', 'Kullanıldı')
+			AND docstatus < 2
+			AND baslangic_tarihi <= %s
+			AND bitis_tarihi >= %s
+		""",
+		(personel, period_end, period_start),
+		as_dict=True,
+	)
+	return _count_unique_leave_days(rows, period_start, period_end)
+
+
+def _count_unique_leave_days(rows, period_start: str, period_end: str) -> int:
+	"""Count distinct leave dates intersecting the period, so overlapping records are not double counted."""
+	start = getdate(period_start)
+	end = getdate(period_end)
+	days = set()
+	for row in rows:
+		row_start = max(getdate(row.baslangic_tarihi), start)
+		row_end = min(getdate(row.bitis_tarihi), end)
+		for offset in range(date_diff(row_end, row_start) + 1):
+			days.add(add_days(row_start, offset))
+	return len(days)

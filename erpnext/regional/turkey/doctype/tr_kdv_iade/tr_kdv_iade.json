@@ -1,0 +1,39 @@
+{
+ "actions": [],
+ "allow_import": 1,
+ "autoname": "format:KDV-IADE-{YYYY}-{#####}",
+ "creation": "2026-12-16 00:00:00.000000",
+ "description": "KDV iade hakkı ve mahsup takip kaydı.",
+ "doctype": "DocType",
+ "document_type": "Transaction",
+ "engine": "InnoDB",
+ "field_order": ["company", "donem", "output_vat", "input_vat", "eligible_refundable_vat", "prior_refunds", "requested_refund", "gross_entitlement", "available_entitlement", "approved_amount", "status", "offset_date", "application_no", "notes"],
+ "fields": [
+  {"fieldname":"company","fieldtype":"Link","label":"Şirket","options":"Company","reqd":1},
+  {"fieldname":"donem","fieldtype":"Date","label":"Dönem","reqd":1},
+  {"fieldname":"output_vat","fieldtype":"Currency","label":"Hesaplanan KDV","read_only":1,"description":"Dönemdeki onaylı satış faturalarının 391 KDV hesap satırlarından şirket para biriminde hesaplanır."},
+  {"fieldname":"input_vat","fieldtype":"Currency","label":"İndirilecek KDV","reqd":1},
+  {"fieldname":"eligible_refundable_vat","fieldtype":"Currency","label":"İade Edilebilir KDV","reqd":1,"description":"İadeye konu işlemlere (ör. ihracat) ait yüklenilen KDV."},
+  {"fieldname":"prior_refunds","fieldtype":"Currency","label":"Önceki İadeler"},
+  {"fieldname":"requested_refund","fieldtype":"Currency","label":"Talep Edilen İade","reqd":1},
+  {"fieldname":"gross_entitlement","fieldtype":"Currency","label":"Brüt İade Hakkı","read_only":1},
+  {"fieldname":"available_entitlement","fieldtype":"Currency","label":"Kullanılabilir İade Hakkı","read_only":1},
+  {"fieldname":"approved_amount","fieldtype":"Currency","label":"Onaylanan Tutar","read_only":1},
+  {"fieldname":"status","fieldtype":"Select","label":"Durum","options":"Taslak\nİncelemede\nOnaylandı\nMahsup Edildi\nReddedildi","default":"Taslak"},
+  {"fieldname":"offset_date","fieldtype":"Date","label":"Mahsup Tarihi"},
+  {"fieldname":"application_no","fieldtype":"Data","label":"Başvuru No"},
+  {"fieldname":"notes","fieldtype":"Small Text","label":"Açıklama"}
+ ],
+ "index_web_pages_for_search": 0,
+ "istable": 0,
+ "module": "Regional",
+ "name": "TR KDV Iade",
+ "owner": "Administrator",
+ "permissions": [
+  {"create":1,"delete":1,"read":1,"write":1,"role":"System Manager"},
+  {"create":1,"read":1,"write":1,"role":"Mali Müşavir"},
+  {"read":1,"role":"Muhasebe Uzmanı"}
+ ],
+ "quick_entry": 1,
+ "track_changes": 1
+}

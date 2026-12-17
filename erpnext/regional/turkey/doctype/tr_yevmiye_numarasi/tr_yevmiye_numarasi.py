@@ -84,13 +84,17 @@ def get_next_yevmiye_number(company: str, posting_date: str | None = None) -> in
 	)
 
 	if not counter_name:
-		counter = frappe.get_doc({
-			"doctype": "TR Yevmiye Numarasi",
-			"company": company,
-			"fiscal_year": fiscal_year,
-			"current_number": 0,
-			"prefix": "YVM-",
-		})
+		company_abbr = frappe.db.get_value("Company", company, "abbr") or company
+		counter = frappe.get_doc(
+			{
+				"doctype": "TR Yevmiye Numarasi",
+				"name": f"{company_abbr}-{fiscal_year}",
+				"company": company,
+				"fiscal_year": fiscal_year,
+				"current_number": 0,
+				"prefix": "YVM-",
+			}
+		)
 		counter.insert(ignore_permissions=True)
 		counter_name = counter.name
 

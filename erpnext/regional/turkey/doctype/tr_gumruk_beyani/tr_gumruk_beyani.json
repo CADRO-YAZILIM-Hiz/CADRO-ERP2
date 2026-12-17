@@ -16,6 +16,8 @@
   "gumruk_mudurlugu",
   "ulke",
   "section_break_maliyet",
+    "maliyet_dagitim_yontemi",
+    "kalemler",
   "mal_bedeli",
   "navlun",
   "sigorta",
@@ -79,6 +81,19 @@
    "label": "Maliyet Kalemleri"
   },
   {
+     "fieldname": "maliyet_dagitim_yontemi",
+     "fieldtype": "Select",
+     "label": "Maliyet Dağıtım Yöntemi",
+     "options": "Esit\nMal Bedeli Oranı\nAğırlık Oranı",
+     "default": "Esit"
+    },
+    {
+     "fieldname": "kalemler",
+     "fieldtype": "Table",
+     "label": "Gümrük Kalemleri",
+     "options": "TR Gumruk Kalemi"
+    },
+    {
    "fieldname": "mal_bedeli",
    "fieldtype": "Currency",
    "label": "Mal Bedeli (FOB)",
