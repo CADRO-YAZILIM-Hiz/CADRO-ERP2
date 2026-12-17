@@ -13,12 +13,14 @@ from itertools import combinations
 from typing import TYPE_CHECKING
 
 import frappe
-from frappe.model.document import Document
 from frappe import _
-from frappe.utils import flt, add_days, getdate
+from frappe.model.document import Document
+from frappe.utils import add_days, flt, getdate
 
 
-def find_multi_transaction_match(target_amount: float, transactions: list[dict], tolerance: float = 0.01) -> dict | None:
+def find_multi_transaction_match(
+	target_amount: float, transactions: list[dict], tolerance: float = 0.01
+) -> dict | None:
 	"""Find a deterministic subset of bank transactions matching one invoice total.
 
 	Only positive deposit amounts are considered. The bounded search prevents a rule from
@@ -39,6 +41,7 @@ def find_multi_transaction_match(target_amount: float, transactions: list[dict],
 				}
 	return None
 
+
 if TYPE_CHECKING:
 	from frappe.types import DF
 
@@ -51,8 +54,7 @@ class TRMutabakatKurali(Document):
 	aktif: DF.Check
 	bank_account: DF.Link | None
 	hedef_doctype: DF.Literal[
-		"", "Sales Invoice", "Purchase Invoice", "Payment Entry",
-		"Journal Entry", "Customer", "Supplier"
+		"", "Sales Invoice", "Purchase Invoice", "Payment Entry", "Journal Entry", "Customer", "Supplier"
 	]
 	kural_adi: DF.Data
 	kural_tipi: DF.Literal["regex", "keyword", "iban", "amount_exact"]
@@ -65,7 +67,9 @@ class TRMutabakatKurali(Document):
 
 	def validate(self):
 		"""Kural deseni dogrulama."""
-		validate_rule_constraints(self.kural_tipi, self.aciklama_desen, self.tutar_tolerans, self.tarih_tolerans_gun)
+		validate_rule_constraints(
+			self.kural_tipi, self.aciklama_desen, self.tutar_tolerans, self.tarih_tolerans_gun
+		)
 		if self.kural_tipi == "iban":
 			self.aciklama_desen = ""  # IBAN için desen gerekmez
 
@@ -73,18 +77,18 @@ class TRMutabakatKurali(Document):
 		"""Banka işlemini bu kuralla eşleştirmeye çalış.
 
 		Args:
-			bank_transaction: {
-				"description": str,
-				"amount": float,
-				"date": str,
-				"deposit": float,
-				"withdrawal": float,
-				"iban": str | None,
-				"bank_party_name": str | None,
-			}
+		        bank_transaction: {
+		                "description": str,
+		                "amount": float,
+		                "date": str,
+		                "deposit": float,
+		                "withdrawal": float,
+		                "iban": str | None,
+		                "bank_party_name": str | None,
+		        }
 
 		Returns:
-			Eşleşen belge bilgisi dict veya None
+		        Eşleşen belge bilgisi dict veya None
 		"""
 		aciklama = bank_transaction.get("description", "")
 		if not aciklama:
@@ -120,7 +124,9 @@ def validate_target_document_permission(doctype: str, has_read_permission: bool)
 	return bool(doctype and has_read_permission)
 
 
-def validate_rule_constraints(rule_type: str, pattern: str | None, amount_tolerance: float, date_tolerance: int) -> None:
+def validate_rule_constraints(
+	rule_type: str, pattern: str | None, amount_tolerance: float, date_tolerance: int
+) -> None:
 	"""Validate untrusted rule inputs before they can reach matching logic."""
 	if amount_tolerance < 0 or date_tolerance < 0:
 		raise frappe.ValidationError(_("Tutar ve tarih toleransları negatif olamaz."))
@@ -169,9 +175,7 @@ def validate_rule_constraints(rule_type: str, pattern: str | None, amount_tolera
 			return None
 
 		# Bank Account'tan IBAN'a göre karşı taraf bul
-		bank_account = frappe.db.get_value(
-			"Bank Account", {"iban": iban}, ["party_type", "party"]
-		)
+		bank_account = frappe.db.get_value("Bank Account", {"iban": iban}, ["party_type", "party"])
 		if bank_account and bank_account[0]:
 			return {
 				"party_type": bank_account[0],
@@ -244,16 +248,25 @@ def validate_rule_constraints(rule_type: str, pattern: str | None, amount_tolera
 			filters["company"] = company
 
 		if meta.has_field("grand_total"):
-			filters["grand_total"] = ["between", [abs(amount) - self.tutar_tolerans, abs(amount) + self.tutar_tolerans]]
+			filters["grand_total"] = [
+				"between",
+				[abs(amount) - self.tutar_tolerans, abs(amount) + self.tutar_tolerans],
+			]
 		elif meta.has_field("total_debit"):
-			filters["total_debit"] = ["between", [abs(amount) - self.tutar_tolerans, abs(amount) + self.tutar_tolerans]]
+			filters["total_debit"] = [
+				"between",
+				[abs(amount) - self.tutar_tolerans, abs(amount) + self.tutar_tolerans],
+			]
 
 		if self.tarih_tolerans_gun > 0 and bt.get("date"):
 			bt_date = getdate(bt["date"])
 			if meta.has_field("posting_date"):
 				filters["posting_date"] = [
 					"between",
-					[add_days(bt_date, -self.tarih_tolerans_gun).isoformat(), add_days(bt_date, self.tarih_tolerans_gun).isoformat()],
+					[
+						add_days(bt_date, -self.tarih_tolerans_gun).isoformat(),
+						add_days(bt_date, self.tarih_tolerans_gun).isoformat(),
+					],
 				]
 
 		docs = frappe.db.get_all(self.hedef_doctype, filters=filters, fields=["name"], limit=5)
@@ -281,10 +294,10 @@ def apply_matching_rules(docname: str) -> dict:
 	"""Bank Transaction'a izinli aktif kuralları uygula.
 
 	Args:
-		docname: Bank Transaction doküman adı
+	        docname: Bank Transaction doküman adı
 
 	Returns:
-		Eşleşme sonuçları dict
+	        Eşleşme sonuçları dict
 	"""
 	bt = frappe.get_doc("Bank Transaction", docname)
 	bt.check_permission("read")
@@ -331,7 +344,10 @@ def apply_matching_rules(docname: str) -> dict:
 def install_default_rules() -> int:
 	"""Varsayılan mutabakat kurallarını yükle."""
 	if not validate_mutabakat_setup_permission():
-		frappe.throw(_("Varsayılan mutabakat kurallarını yalnızca System Manager yükleyebilir."), frappe.PermissionError)
+		frappe.throw(
+			_("Varsayılan mutabakat kurallarını yalnızca System Manager yükleyebilir."),
+			frappe.PermissionError,
+		)
 	defaults = [
 		{
 			"kural_adi": "Fatura No Regex",
