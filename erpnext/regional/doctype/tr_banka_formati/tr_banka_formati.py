@@ -9,22 +9,11 @@ Banka ekstresi iceri aktarirken otomatik kolon esleme icin kullanilir.
 from __future__ import annotations
 
 import frappe
-from frappe import _
 from frappe.model.document import Document
-
-from erpnext.regional.turkey.doctype.tr_banka_formati.tr_banka_formati import (
-	TRBankaFormati as TurkeyTRBankaFormati,
-)
-from erpnext.regional.turkey.doctype.tr_banka_formati.tr_banka_formati import (
-	get_banka_formati,
-	install_default_banka_formatlari,
-	parse_turkish_bank_statement,
-)
-
-TRBankaFormati = TurkeyTRBankaFormati
+from frappe import _
 
 
-class _LegacyTRBankaFormati(Document):
+class TRBankaFormati(Document):
 	"""Banka format tanimi."""
 
 	def validate(self):
@@ -32,6 +21,7 @@ class _LegacyTRBankaFormati(Document):
 		if not self.kolon_esleme:
 			frappe.throw(_("En az bir kolon eşlemesi tanımlanmalıdır."))
 
+		required_fields = {"date", "amount"}
 		mapped_fields = {row.standart_alan for row in self.kolon_esleme}
 
 		# amount veya deposit+withdrawal kombinasyonu olmali
@@ -39,7 +29,9 @@ class _LegacyTRBankaFormati(Document):
 		has_combined = "deposit" in mapped_fields and "withdrawal" in mapped_fields
 
 		if not has_amount and not has_combined:
-			frappe.throw(_("'amount' alanı veya 'deposit'+'withdrawal' alanları eşlenmelidir."))
+			frappe.throw(
+				_("'amount' alanı veya 'deposit'+'withdrawal' alanları eşlenmelidir.")
+			)
 
 		if "date" not in mapped_fields:
 			frappe.throw(_("'date' (tarih) alanı eşlenmelidir."))
@@ -53,14 +45,15 @@ class _LegacyTRBankaFormati(Document):
 		return {row.dosya_kolon_adi: row.standart_alan for row in self.kolon_esleme}
 
 
-def _legacy_get_banka_formati(banka_adi: str) -> dict | None:
+@frappe.whitelist()
+def get_banka_formati(banka_adi: str) -> dict | None:
 	"""Banka adina gore format tanimini dondur.
 
 	Args:
-	        banka_adi: Banka adi (ornek: 'Garanti BBVA', 'Yapi Kredi')
+		banka_adi: Banka adi (ornek: 'Garanti BBVA', 'Yapi Kredi')
 
 	Returns:
-	        Format bilgisi dict veya None
+		Format bilgisi dict veya None
 	"""
 	format_name = frappe.db.get_value(
 		"TR Banka Formati",
@@ -91,7 +84,8 @@ def _legacy_get_banka_formati(banka_adi: str) -> dict | None:
 	return None
 
 
-def _legacy_install_default_banka_formatlari():
+@frappe.whitelist()
+def install_default_banka_formatlari():
 	"""Sisteme varsayilan Turk banka formatlarini yukle."""
 	defaults = [
 		{
