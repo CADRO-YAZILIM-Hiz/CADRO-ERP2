@@ -8,125 +8,9 @@ Banka ekstresi iceri aktarirken otomatik kolon esleme icin kullanilir.
 
 from __future__ import annotations
 
-import csv
-import io
-import math
-from datetime import date, datetime
-
 import frappe
-import openpyxl
-from frappe import _
 from frappe.model.document import Document
-
-MAX_STATEMENT_BYTES = 16 * 1024 * 1024
-MAX_STATEMENT_ROWS = 10000
-
-
-def _parse_turkish_amount(value: object) -> float:
-	if isinstance(value, int | float):
-		amount = float(value)
-		if not math.isfinite(amount):
-			frappe.throw(_("Geçersiz banka tutarı: sonlu sayı beklenir."), frappe.ValidationError)
-		return amount
-	text = str(value or "").strip()
-	if not text:
-		return 0.0
-	negative = text.startswith("-") or text.startswith("(")
-	text = text.strip("()-+").replace(" ", "")
-	text = text.replace(".", "").replace(",", ".")
-	try:
-		amount = float(text)
-	except (TypeError, ValueError):
-		frappe.throw(_("Geçersiz banka tutarı: {0}").format(str(value)), frappe.ValidationError)
-	if not math.isfinite(amount):
-		frappe.throw(_("Geçersiz banka tutarı: sonlu sayı beklenir."), frappe.ValidationError)
-	return -amount if negative else amount
-
-
-def _parse_turkish_date(value: object) -> str:
-	if isinstance(value, date | datetime):
-		return value.isoformat()
-	text = str(value or "").strip()
-	for date_format in ("%d.%m.%Y", "%d/%m/%Y", "%Y-%m-%d"):
-		try:
-			return datetime.strptime(text, date_format).date().isoformat()
-		except ValueError:
-			continue
-	frappe.throw(_("Geçersiz banka tarihi: {0}").format(text), frappe.ValidationError)
-
-
-def parse_turkish_bank_statement(
-	content: bytes, file_type: str, delimiter: str, start_row: int, mapping: dict[str, str]
-) -> list[dict]:
-	"""Parse bounded CSV/XLSX statement content into standard bank transaction fields."""
-	if not content or len(content) > MAX_STATEMENT_BYTES:
-		frappe.throw(_("Banka ekstresi boş veya 16 MB sınırını aşıyor."), frappe.ValidationError)
-	if not mapping:
-		frappe.throw(_("Banka kolon eşlemesi bulunamadı."), frappe.ValidationError)
-	required = {"date"}
-	if "amount" not in mapping.values() and not {"deposit", "withdrawal"}.issubset(set(mapping.values())):
-		frappe.throw(
-			_("Ekstrede amount veya deposit+withdrawal eşleşmesi bulunmalıdır."), frappe.ValidationError
-		)
-	if not required.issubset(set(mapping.values())):
-		frappe.throw(_("Ekstrede date eşleşmesi bulunmalıdır."), frappe.ValidationError)
-
-	rows: list[list[object]] = []
-	if file_type.upper() == "CSV":
-		text = content.decode("utf-8-sig", errors="strict")
-		reader = csv.reader(io.StringIO(text), delimiter=delimiter or ",")
-		rows = list(reader)
-	elif file_type.upper() in ("XLSX", "XLS"):
-		workbook = openpyxl.load_workbook(io.BytesIO(content), read_only=True, data_only=True)
-		worksheet = workbook.active
-		rows = list(worksheet.iter_rows(values_only=True))
-		workbook.close()
-	else:
-		frappe.throw(_("Desteklenmeyen banka ekstresi türü: {0}").format(file_type), frappe.ValidationError)
-
-	if len(rows) > MAX_STATEMENT_ROWS:
-		frappe.throw(_("Banka ekstresi 10.000 satır sınırını aşıyor."), frappe.ValidationError)
-	if len(rows) < 2:
-		frappe.throw(_("Banka ekstresinde veri satırı bulunamadı."), frappe.ValidationError)
-
-	header_index = 0
-	if file_type.upper() in ("XLSX", "XLS"):
-		search_limit = min(len(rows), max(start_row, 1))
-		for index in range(search_limit):
-			header_row = [str(value).strip() if value is not None else "" for value in rows[index]]
-			if set(mapping).intersection(header_row):
-				header_index = index
-				break
-	headers = [str(value).strip() if value is not None else "" for value in rows[header_index]]
-	missing_headers = [source for source in mapping if source not in headers]
-	if missing_headers:
-		frappe.throw(
-			_("Eksik banka kolonları: {0}").format(", ".join(missing_headers)), frappe.ValidationError
-		)
-
-	data_start = header_index + 1 if file_type.upper() in ("XLSX", "XLS") else max(start_row, 1)
-	parsed: list[dict] = []
-	for row in rows[data_start:]:
-		if not row or all(value is None or str(value).strip() == "" for value in row):
-			continue
-		record: dict = {}
-		for column_index, header in enumerate(headers):
-			standard = mapping.get(header)
-			if not standard:
-				continue
-			value = row[column_index] if column_index < len(row) else None
-			if standard == "date":
-				record[standard] = _parse_turkish_date(value)
-			elif standard in ("amount", "balance"):
-				record[standard] = _parse_turkish_amount(value)
-			elif standard == "deposit":
-				record[standard] = abs(_parse_turkish_amount(value))
-			elif standard == "withdrawal":
-				record[standard] = abs(_parse_turkish_amount(value))
-			else:
-				record[standard] = str(value).strip() if value is not None else ""
-		parsed.append(record)
-	return parsed
+from frappe import _
 
 
 class TRBankaFormati(Document):
@@ -137,6 +21,7 @@ class TRBankaFormati(Document):
 		if not self.kolon_esleme:
 			frappe.throw(_("En az bir kolon eşlemesi tanımlanmalıdır."))
 
+		required_fields = {"date", "amount"}
 		mapped_fields = {row.standart_alan for row in self.kolon_esleme}
 
 		# amount veya deposit+withdrawal kombinasyonu olmali
@@ -144,7 +29,9 @@ class TRBankaFormati(Document):
 		has_combined = "deposit" in mapped_fields and "withdrawal" in mapped_fields
 
 		if not has_amount and not has_combined:
-			frappe.throw(_("'amount' alanı veya 'deposit'+'withdrawal' alanları eşlenmelidir."))
+			frappe.throw(
+				_("'amount' alanı veya 'deposit'+'withdrawal' alanları eşlenmelidir.")
+			)
 
 		if "date" not in mapped_fields:
 			frappe.throw(_("'date' (tarih) alanı eşlenmelidir."))
@@ -163,14 +50,11 @@ def get_banka_formati(banka_adi: str) -> dict | None:
 	"""Banka adina gore format tanimini dondur.
 
 	Args:
-	        banka_adi: Banka adi (ornek: 'Garanti BBVA', 'Yapi Kredi')
+		banka_adi: Banka adi (ornek: 'Garanti BBVA', 'Yapi Kredi')
 
 	Returns:
-	        Format bilgisi dict veya None
+		Format bilgisi dict veya None
 	"""
-	if not frappe.has_permission("TR Banka Formati", "read"):
-		frappe.throw(_("Banka formatlarını görüntüleme yetkiniz yok."), frappe.PermissionError)
-
 	format_name = frappe.db.get_value(
 		"TR Banka Formati",
 		{"banka_adi": ["like", f"%{banka_adi}%"], "aktif": 1},
@@ -203,14 +87,6 @@ def get_banka_formati(banka_adi: str) -> dict | None:
 @frappe.whitelist()
 def install_default_banka_formatlari():
 	"""Sisteme varsayilan Turk banka formatlarini yukle."""
-	from erpnext.regional.turkey.doctype.tr_mutabakat_kurali.tr_mutabakat_kurali import (
-		validate_mutabakat_setup_permission,
-	)
-
-	if not validate_mutabakat_setup_permission():
-		frappe.throw(
-			_("Varsayılan banka formatlarını yalnızca System Manager yükleyebilir."), frappe.PermissionError
-		)
 	defaults = [
 		{
 			"banka_adi": "Garanti BBVA",
@@ -314,7 +190,7 @@ def install_default_banka_formatlari():
 	for entry in defaults:
 		if not frappe.db.exists("TR Banka Formati", entry["banka_adi"]):
 			doc = frappe.get_doc({"doctype": "TR Banka Formati", **entry})
-			doc.insert()
+			doc.insert(ignore_permissions=True)
 			frappe.db.commit()
 			count += 1
 
