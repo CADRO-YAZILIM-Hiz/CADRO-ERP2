@@ -105,6 +105,108 @@ class TRMutabakatKurali(Document):
 
 		return None
 
+	def _match_regex(self, bt: dict, aciklama: str) -> dict | None:
+		pattern = re.compile(self.aciklama_desen)
+		match = pattern.search(aciklama)
+		if not match:
+			return None
+		match_dict = match.groupdict()
+		name = match_dict.get("name", match.group(1) if match.groups() else None)
+		if not name:
+			return None
+		return self._find_document(name, bt)
+
+	def _match_keyword(self, bt: dict, aciklama: str) -> dict | None:
+		keywords = [k.strip().upper() for k in self.aciklama_desen.split(",") if k.strip()]
+		aciklama_upper = aciklama.upper()
+		for kw in keywords:
+			if kw in aciklama_upper:
+				if self.hedef_doctype:
+					return self._find_by_party_amount(bt)
+				return {"matched_keyword": kw, "description": aciklama}
+		return None
+
+	def _match_iban(self, bt: dict) -> dict | None:
+		iban = bt.get("iban", "")
+		if not iban:
+			return None
+		bank_account = frappe.db.get_value("Bank Account", {"iban": iban}, ["party_type", "party"])
+		if bank_account and bank_account[0]:
+			return {"party_type": bank_account[0], "party": bank_account[1], "match_type": "iban"}
+		return None
+
+	def _match_amount_exact(self, bt: dict) -> dict | None:
+		amount = flt(bt.get("deposit", 0) or -flt(bt.get("withdrawal", 0)))
+		if not amount:
+			return None
+		return self._find_by_party_amount(bt)
+
+	def _find_document(self, name: str, bt: dict) -> dict | None:
+		if not self.hedef_doctype or not frappe.db.exists(self.hedef_doctype, name):
+			return None
+		doc = frappe.get_doc(self.hedef_doctype, name)
+		if not doc.has_permission("read") or doc.docstatus != 1:
+			return None
+		company = bt.get("company")
+		if company and frappe.get_meta(self.hedef_doctype).has_field("company"):
+			if getattr(doc, "company", None) != company:
+				return None
+		total = flt(getattr(doc, "grand_total", getattr(doc, "total_debit", 0)))
+		posting_date = getattr(doc, "posting_date", getattr(doc, "transaction_date", None))
+		amount = flt(bt.get("deposit", 0) or -flt(bt.get("withdrawal", 0)))
+		if abs(total - abs(amount)) > (self.tutar_tolerans if self.tutar_tolerans > 0 else 0.01):
+			return None
+		if self.tarih_tolerans_gun > 0 and bt.get("date") and posting_date:
+			if abs((getdate(posting_date) - getdate(bt["date"])).days) > self.tarih_tolerans_gun:
+				return None
+		return {"doctype": self.hedef_doctype, "name": doc.name, "grand_total": total, "match_type": "regex"}
+
+	def _find_by_party_amount(self, bt: dict) -> dict | None:
+		if not self.hedef_doctype:
+			return {"match_type": "keyword"}
+		amount = flt(bt.get("deposit", 0) or -flt(bt.get("withdrawal", 0)))
+		if not amount:
+			return None
+		filters = {"docstatus": 1}
+		meta = frappe.get_meta(self.hedef_doctype)
+		company = bt.get("company")
+		if company and meta.has_field("company"):
+			filters["company"] = company
+		if meta.has_field("grand_total"):
+			filters["grand_total"] = [
+				"between",
+				[abs(amount) - self.tutar_tolerans, abs(amount) + self.tutar_tolerans],
+			]
+		elif meta.has_field("total_debit"):
+			filters["total_debit"] = [
+				"between",
+				[abs(amount) - self.tutar_tolerans, abs(amount) + self.tutar_tolerans],
+			]
+		if self.tarih_tolerans_gun > 0 and bt.get("date") and meta.has_field("posting_date"):
+			bt_date = getdate(bt["date"])
+			filters["posting_date"] = [
+				"between",
+				[
+					add_days(bt_date, -self.tarih_tolerans_gun).isoformat(),
+					add_days(bt_date, self.tarih_tolerans_gun).isoformat(),
+				],
+			]
+		docs = frappe.db.get_all(self.hedef_doctype, filters=filters, fields=["name"], limit=5)
+		permitted = []
+		for row in docs:
+			doc = frappe.get_doc(self.hedef_doctype, row.name)
+			if doc.has_permission("read"):
+				permitted.append(doc)
+		if len(permitted) == 1:
+			total = flt(getattr(permitted[0], "grand_total", getattr(permitted[0], "total_debit", 0)))
+			return {
+				"doctype": self.hedef_doctype,
+				"name": permitted[0].name,
+				"grand_total": total,
+				"match_type": "keyword_amount",
+			}
+		return None
+
 
 def validate_mutabakat_setup_permission(roles: list[str] | None = None) -> bool:
 	"""Default bank setup may only run for a system administrator."""

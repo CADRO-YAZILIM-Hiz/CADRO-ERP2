@@ -9,9 +9,10 @@ and default data installation.
 from __future__ import annotations
 
 from csv import DictReader
-from io import StringIO
+from io import BytesIO, StringIO
 
 import frappe
+import openpyxl
 from frappe.tests import IntegrationTestCase
 
 
@@ -106,6 +107,74 @@ class TestBankaFormati(IntegrationTestCase):
 		result = get_banka_formati("Garanti BBVA")
 		self.assertIsNotNone(result)
 		self.assertEqual(result["banka_adi"], "Garanti BBVA")
+
+	def test_parse_csv_statement_normalizes_turkish_amounts(self):
+		from erpnext.regional.turkey.doctype.tr_banka_formati.tr_banka_formati import (
+			parse_turkish_bank_statement,
+		)
+
+		content = (
+			"Tarih;Açıklama;Borç;Alacak\n"
+			"17.12.2026;EFT GELEN;0;1.250,50\n"
+			"18.12.2026;KOMİSYON;-125,25;0\n"
+		).encode()
+		rows = parse_turkish_bank_statement(
+			content,
+			file_type="CSV",
+			delimiter=";",
+			start_row=1,
+			mapping={"Tarih": "date", "Açıklama": "description", "Borç": "withdrawal", "Alacak": "deposit"},
+		)
+		self.assertEqual(rows[0]["deposit"], 1250.5)
+		self.assertEqual(rows[1]["withdrawal"], 125.25)
+
+	def test_parse_statement_rejects_oversized_or_oversized_row_count(self):
+		from erpnext.regional.turkey.doctype.tr_banka_formati.tr_banka_formati import (
+			parse_turkish_bank_statement,
+		)
+
+		with self.assertRaises(frappe.ValidationError):
+			parse_turkish_bank_statement(b"A" * (16 * 1024 * 1024 + 1), "CSV", ";", 1, {"Tarih": "date"})
+
+		with self.assertRaises(frappe.ValidationError):
+			parse_turkish_bank_statement(
+				b"Tarih\n" + b"17.12.2026\n" * 10001, "CSV", ",", 1, {"Tarih": "date"}
+			)
+
+	def test_parse_xlsx_statement_normalizes_turkish_amounts(self):
+		from erpnext.regional.turkey.doctype.tr_banka_formati.tr_banka_formati import (
+			parse_turkish_bank_statement,
+		)
+
+		workbook = openpyxl.Workbook()
+		worksheet = workbook.active
+		worksheet.append(["TARİH", "AÇIKLAMA", "TUTAR"])
+		worksheet.append(["17.12.2026", "EFT GELEN", "1.250,50"])
+		buffer = BytesIO()
+		workbook.save(buffer)
+		rows = parse_turkish_bank_statement(
+			buffer.getvalue(),
+			file_type="XLSX",
+			delimiter="",
+			start_row=1,
+			mapping={"TARİH": "date", "AÇIKLAMA": "description", "TUTAR": "amount"},
+		)
+		self.assertEqual(rows[0]["date"], "2026-12-17")
+		self.assertEqual(rows[0]["amount"], 1250.5)
+
+	def test_parse_csv_statement_rejects_missing_required_headers(self):
+		from erpnext.regional.turkey.doctype.tr_banka_formati.tr_banka_formati import (
+			parse_turkish_bank_statement,
+		)
+
+		with self.assertRaises(frappe.ValidationError):
+			parse_turkish_bank_statement(
+				"Açıklama;Tutar\nEFT;100\n".encode(),
+				"CSV",
+				";",
+				1,
+				{"Açıklama": "description", "Tutar": "amount"},
+			)
 
 	def test_synthetic_garanti_csv_headers_map_to_standard_fields(self):
 		from erpnext.regional.turkey.doctype.tr_banka_formati.tr_banka_formati import (
