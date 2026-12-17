@@ -191,6 +191,21 @@ class TestBankaFormati(IntegrationTestCase):
 		self.assertEqual(rows[0]["date"], "2026-12-17")
 		self.assertEqual(rows[0]["amount"], 1250.5)
 
+	def test_parse_statement_uses_bounded_row_consumption(self):
+		from erpnext.regional.turkey.doctype.tr_banka_formati.tr_banka_formati import (
+			parse_turkish_bank_statement,
+		)
+
+		content = ("Tarih;Açıklama;Tutar\n" + "17.12.2026;TEST;100,00\n" * 10001).encode()
+		with self.assertRaises(frappe.ValidationError):
+			parse_turkish_bank_statement(
+				content,
+				file_type="CSV",
+				delimiter=";",
+				start_row=1,
+				mapping={"Tarih": "date", "Açıklama": "description", "Tutar": "amount"},
+			)
+
 	def test_parse_csv_start_row_is_one_based(self):
 		from erpnext.regional.turkey.doctype.tr_banka_formati.tr_banka_formati import (
 			parse_turkish_bank_statement,
@@ -203,7 +218,7 @@ class TestBankaFormati(IntegrationTestCase):
 			content,
 			file_type="CSV",
 			delimiter=";",
-			start_row=2,
+			start_row=3,
 			mapping={"Tarih": "date", "Açıklama": "description", "Tutar": "amount"},
 		)
 		self.assertEqual(len(rows), 1)
@@ -447,8 +462,28 @@ class TestMutabakatKurali(IntegrationTestCase):
 			get_target_document_amount,
 		)
 
-		self.assertEqual(get_target_document_amount("Payment Entry", {"paid_amount": 1250.5}), 1250.5)
+		self.assertEqual(
+			get_target_document_amount("Payment Entry", {"paid_amount_after_tax": 1250.5}),
+			1250.5,
+		)
 		self.assertEqual(get_target_document_amount("Sales Invoice", {"grand_total": 1250.5}), 1250.5)
+
+	def test_format_document_permission_helper(self):
+		from erpnext.regional.turkey.doctype.tr_banka_formati.tr_banka_formati import (
+			validate_format_document_permission,
+		)
+
+		self.assertTrue(validate_format_document_permission({"name": "Garanti BBVA"}, True))
+		self.assertFalse(validate_format_document_permission({"name": "Garanti BBVA"}, False))
+
+	def test_counterparty_permission_helper(self):
+		from erpnext.regional.turkey.doctype.tr_mutabakat_kurali.tr_mutabakat_kurali import (
+			validate_counterparty_permission,
+		)
+
+		self.assertTrue(validate_counterparty_permission("Customer", "CUST-001", True))
+		self.assertFalse(validate_counterparty_permission("Customer", "CUST-001", False))
+		self.assertFalse(validate_counterparty_permission("Employee", "EMP-001", True))
 
 	def test_target_document_permission_helper_requires_read(self):
 		from erpnext.regional.turkey.doctype.tr_mutabakat_kurali.tr_mutabakat_kurali import (
@@ -467,6 +502,14 @@ class TestMutabakatKurali(IntegrationTestCase):
 		self.assertTrue(
 			hasattr(legacy, "install_default_rules") or not hasattr(legacy, "_legacy_install_default_rules")
 		)
+
+	def test_brace_quantifier_redos_pattern_is_rejected(self):
+		from erpnext.regional.turkey.doctype.tr_mutabakat_kurali.tr_mutabakat_kurali import (
+			validate_rule_constraints,
+		)
+
+		with self.assertRaises(frappe.ValidationError):
+			validate_rule_constraints("regex", "^(a{1,})+$", 10, 3)
 
 	def test_dangerous_regex_repetition_is_rejected(self):
 		from erpnext.regional.turkey.doctype.tr_mutabakat_kurali.tr_mutabakat_kurali import (
