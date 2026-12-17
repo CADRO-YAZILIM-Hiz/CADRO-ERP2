@@ -151,7 +151,15 @@ class TRMutabakatKurali(Document):
 		if company and frappe.get_meta(self.hedef_doctype).has_field("company"):
 			if getattr(doc, "company", None) != company:
 				return None
-		total = flt(getattr(doc, "grand_total", getattr(doc, "total_debit", 0)))
+		total = get_target_document_amount(
+			self.hedef_doctype,
+			{
+				"grand_total": getattr(doc, "grand_total", 0),
+				"paid_amount": getattr(doc, "paid_amount", 0),
+				"base_paid_amount": getattr(doc, "base_paid_amount", 0),
+				"total_debit": getattr(doc, "total_debit", 0),
+			},
+		)
 		posting_date = getattr(doc, "posting_date", getattr(doc, "transaction_date", None))
 		amount = flt(bt.get("deposit", 0) or -flt(bt.get("withdrawal", 0)))
 		if abs(total - abs(amount)) > (self.tutar_tolerans if self.tutar_tolerans > 0 else 0.01):
@@ -172,7 +180,12 @@ class TRMutabakatKurali(Document):
 		company = bt.get("company")
 		if company and meta.has_field("company"):
 			filters["company"] = company
-		if meta.has_field("grand_total"):
+		if self.hedef_doctype == "Payment Entry":
+			filters["paid_amount"] = [
+				"between",
+				[abs(amount) - self.tutar_tolerans, abs(amount) + self.tutar_tolerans],
+			]
+		elif meta.has_field("grand_total"):
 			filters["grand_total"] = [
 				"between",
 				[abs(amount) - self.tutar_tolerans, abs(amount) + self.tutar_tolerans],
@@ -198,7 +211,15 @@ class TRMutabakatKurali(Document):
 			if doc.has_permission("read"):
 				permitted.append(doc)
 		if len(permitted) == 1:
-			total = flt(getattr(permitted[0], "grand_total", getattr(permitted[0], "total_debit", 0)))
+			total = get_target_document_amount(
+				self.hedef_doctype,
+				{
+					"grand_total": getattr(permitted[0], "grand_total", 0),
+					"paid_amount": getattr(permitted[0], "paid_amount", 0),
+					"base_paid_amount": getattr(permitted[0], "base_paid_amount", 0),
+					"total_debit": getattr(permitted[0], "total_debit", 0),
+				},
+			)
 			return {
 				"doctype": self.hedef_doctype,
 				"name": permitted[0].name,
@@ -206,6 +227,17 @@ class TRMutabakatKurali(Document):
 				"match_type": "keyword_amount",
 			}
 		return None
+
+
+def get_target_document_amount(doctype: str, document: dict) -> float:
+	"""Return the reconciliation amount field for supported target doctypes."""
+	if doctype in ("Sales Invoice", "Purchase Invoice"):
+		return flt(document.get("grand_total"))
+	if doctype == "Payment Entry":
+		return flt(document.get("paid_amount") or document.get("base_paid_amount"))
+	if doctype == "Journal Entry":
+		return flt(document.get("total_debit"))
+	return 0.0
 
 
 def validate_mutabakat_setup_permission(roles: list[str] | None = None) -> bool:

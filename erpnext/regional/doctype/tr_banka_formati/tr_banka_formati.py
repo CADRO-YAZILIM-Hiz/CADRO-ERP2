@@ -53,7 +53,6 @@ class _LegacyTRBankaFormati(Document):
 		return {row.dosya_kolon_adi: row.standart_alan for row in self.kolon_esleme}
 
 
-@frappe.whitelist()
 def _legacy_get_banka_formati(banka_adi: str) -> dict | None:
 	"""Banka adina gore format tanimini dondur.
 
@@ -92,7 +91,6 @@ def _legacy_get_banka_formati(banka_adi: str) -> dict | None:
 	return None
 
 
-@frappe.whitelist()
 def _legacy_install_default_banka_formatlari():
 	"""Sisteme varsayilan Turk banka formatlarini yukle."""
 	defaults = [

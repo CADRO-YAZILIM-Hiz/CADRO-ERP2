@@ -228,7 +228,6 @@ class _LegacyTRMutabakatKurali(Document):
 		return None
 
 
-@frappe.whitelist()
 @frappe.validate_and_sanitize_search_inputs
 def _legacy_apply_matching_rules(docname: str) -> dict:
 	"""Bank Transaction'a tüm aktif kuralları uygula.
@@ -271,7 +270,6 @@ def _legacy_apply_matching_rules(docname: str) -> dict:
 	return {"rule": None, "match": None}
 
 
-@frappe.whitelist()
 def _legacy_install_default_rules() -> int:
 	"""Varsayılan mutabakat kurallarını yükle."""
 	defaults = [

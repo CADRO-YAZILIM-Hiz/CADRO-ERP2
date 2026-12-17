@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import csv
 import io
+import math
 from datetime import date, datetime
 
 import frappe
@@ -22,6 +23,11 @@ MAX_STATEMENT_ROWS = 10000
 
 
 def _parse_turkish_amount(value: object) -> float:
+	if isinstance(value, int | float):
+		amount = float(value)
+		if not math.isfinite(amount):
+			frappe.throw(_("Geçersiz banka tutarı: sonlu sayı beklenir."), frappe.ValidationError)
+		return amount
 	text = str(value or "").strip()
 	if not text:
 		return 0.0
@@ -32,6 +38,8 @@ def _parse_turkish_amount(value: object) -> float:
 		amount = float(text)
 	except (TypeError, ValueError):
 		frappe.throw(_("Geçersiz banka tutarı: {0}").format(str(value)), frappe.ValidationError)
+	if not math.isfinite(amount):
+		frappe.throw(_("Geçersiz banka tutarı: sonlu sayı beklenir."), frappe.ValidationError)
 	return -amount if negative else amount
 
 
