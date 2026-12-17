@@ -165,7 +165,7 @@ class TestMutabakatKurali(IntegrationTestCase):
 
     def test_keyword_matching_detects_eft(self):
         """EFT Havale Gelen kurali 'EFT', 'HAVALE' kelimelerini yakalar.
-        
+
         Keyword bulundugunda hedef_doctype=Payment Entry icin DB'de eslesen
         belge aranir; test ortaminda belge olmadigindan None doner.
         """
@@ -176,7 +176,7 @@ class TestMutabakatKurali(IntegrationTestCase):
         kural = frappe.get_doc("TR Mutabakat Kurali", "EFT Havale Gelen")
         if not hasattr(kural, "match"):
             self.skipTest("match() metodu doc controller'da henuz yok")
-        
+
         # Test with matching keyword but no matching document in DB
         result = kural.match({
             "description": "EFT HAVALE GELEN ODEME",
@@ -252,3 +252,28 @@ class TestMutabakatKurali(IntegrationTestCase):
 
         rows = [{"name": str(index), "deposit": 1} for index in range(33)]
         self.assertIsNone(find_multi_transaction_match(2, rows))
+
+    def test_mutabakat_setup_requires_system_manager(self):
+        from erpnext.regional.turkey.doctype.tr_mutabakat_kurali.tr_mutabakat_kurali import validate_mutabakat_setup_permission
+
+        self.assertTrue(validate_mutabakat_setup_permission(["Administrator", "System Manager"]))
+        self.assertFalse(validate_mutabakat_setup_permission(["Muhasebe Uzmanı"]))
+
+    def test_mutabakat_rule_rejects_other_bank_account(self):
+        from erpnext.regional.turkey.doctype.tr_mutabakat_kurali.tr_mutabakat_kurali import validate_mutabakat_account_scope
+
+        self.assertFalse(validate_mutabakat_account_scope("BT-123", "BT-456"))
+        self.assertTrue(validate_mutabakat_account_scope("BT-123", "BT-123"))
+        self.assertTrue(validate_mutabakat_account_scope(None, "BT-123"))
+
+    def test_target_document_permission_helper_requires_read(self):
+        from erpnext.regional.turkey.doctype.tr_mutabakat_kurali.tr_mutabakat_kurali import validate_target_document_permission
+
+        self.assertTrue(validate_target_document_permission("Sales Invoice", True))
+        self.assertFalse(validate_target_document_permission("Sales Invoice", False))
+
+    def test_dangerous_regex_repetition_is_rejected(self):
+        from erpnext.regional.turkey.doctype.tr_mutabakat_kurali.tr_mutabakat_kurali import validate_rule_constraints
+
+        with self.assertRaises(frappe.ValidationError):
+            validate_rule_constraints("regex", "(a+)+", 10, 3)

@@ -55,6 +55,9 @@ def get_banka_formati(banka_adi: str) -> dict | None:
 	Returns:
 		Format bilgisi dict veya None
 	"""
+	if not frappe.has_permission("TR Banka Formati", "read"):
+		frappe.throw(_("Banka formatlarını görüntüleme yetkiniz yok."), frappe.PermissionError)
+
 	format_name = frappe.db.get_value(
 		"TR Banka Formati",
 		{"banka_adi": ["like", f"%{banka_adi}%"], "aktif": 1},
@@ -87,6 +90,9 @@ def get_banka_formati(banka_adi: str) -> dict | None:
 @frappe.whitelist()
 def install_default_banka_formatlari():
 	"""Sisteme varsayilan Turk banka formatlarini yukle."""
+	from erpnext.regional.turkey.doctype.tr_mutabakat_kurali.tr_mutabakat_kurali import validate_mutabakat_setup_permission
+	if not validate_mutabakat_setup_permission():
+		frappe.throw(_("Varsayılan banka formatlarını yalnızca System Manager yükleyebilir."), frappe.PermissionError)
 	defaults = [
 		{
 			"banka_adi": "Garanti BBVA",
@@ -190,7 +196,7 @@ def install_default_banka_formatlari():
 	for entry in defaults:
 		if not frappe.db.exists("TR Banka Formati", entry["banka_adi"]):
 			doc = frappe.get_doc({"doctype": "TR Banka Formati", **entry})
-			doc.insert(ignore_permissions=True)
+			doc.insert()
 			frappe.db.commit()
 			count += 1
 

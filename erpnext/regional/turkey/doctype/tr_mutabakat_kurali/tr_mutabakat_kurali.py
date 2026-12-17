@@ -102,6 +102,24 @@ class TRMutabakatKurali(Document):
 		return None
 
 
+def validate_mutabakat_setup_permission(roles: list[str] | None = None) -> bool:
+	"""Default bank setup may only run for a system administrator."""
+	user_roles = set(roles if roles is not None else frappe.get_roles())
+	return bool({"Administrator", "System Manager"} & user_roles)
+
+
+def validate_mutabakat_account_scope(rule_bank_account: str | None, bank_account: str | None) -> bool:
+	"""Return whether a rule may run for the transaction bank account."""
+	if not rule_bank_account:
+		return bool(bank_account)
+	return bool(bank_account and rule_bank_account == bank_account)
+
+
+def validate_target_document_permission(doctype: str, has_read_permission: bool) -> bool:
+	"""Gate target document details behind Frappe read permission."""
+	return bool(doctype and has_read_permission)
+
+
 def validate_rule_constraints(rule_type: str, pattern: str | None, amount_tolerance: float, date_tolerance: int) -> None:
 	"""Validate untrusted rule inputs before they can reach matching logic."""
 	if amount_tolerance < 0 or date_tolerance < 0:
@@ -111,6 +129,9 @@ def validate_rule_constraints(rule_type: str, pattern: str | None, amount_tolera
 			raise frappe.ValidationError(_("Regex deseni 256 karakteri geçemez."))
 		try:
 			re.compile(pattern or "")
+			dangerous_repetition = re.search(r"\([^)]*[+*][^)]*\)[+*]", pattern or "")
+			if dangerous_repetition:
+				raise frappe.ValidationError(_("Regex deseni tehlikeli tekrar kombinasyonu içeriyor."))
 		except re.error as error:
 			raise frappe.ValidationError(_("Geçersiz regex deseni: {0}").format(str(error))) from error
 
@@ -168,30 +189,34 @@ def validate_rule_constraints(rule_type: str, pattern: str | None, amount_tolera
 		return self._find_by_party_amount(bt)
 
 	def _find_document(self, name: str, bt: dict) -> dict | None:
-		"""Belirtilen belgeyi bul ve tutar/tarih kontrolü yap."""
+		"""Belirtilen belgeyi permission ve tenant scope ile bul."""
 		if not self.hedef_doctype:
 			return {"matched_name": name}
-
-		doc = frappe.db.get_value(
-			self.hedef_doctype,
-			name,
-			["name", "grand_total", "posting_date", "docstatus"],
-			as_dict=True,
-		)
-		if not doc or doc.docstatus != 1:
+		if not frappe.db.exists(self.hedef_doctype, name):
 			return None
 
-		# Tutar kontrolü
+		doc = frappe.get_doc(self.hedef_doctype, name)
+		if not doc.has_permission("read"):
+			return None
+		if doc.docstatus != 1:
+			return None
+
+		company = bt.get("company")
+		if company and frappe.get_meta(self.hedef_doctype).has_field("company"):
+			if getattr(doc, "company", None) != company:
+				return None
+
+		total = flt(getattr(doc, "grand_total", getattr(doc, "total_debit", 0)))
+		posting_date = getattr(doc, "posting_date", getattr(doc, "transaction_date", None))
 		amount = flt(bt.get("deposit", 0) or -flt(bt.get("withdrawal", 0)))
 		if self.tutar_tolerans > 0:
-			if abs(flt(doc.grand_total) - abs(amount)) > self.tutar_tolerans:
+			if abs(total - abs(amount)) > self.tutar_tolerans:
 				return None
-		elif abs(flt(doc.grand_total) - abs(amount)) > 0.01:
+		elif abs(total - abs(amount)) > 0.01:
 			return None
 
-		# Tarih kontrolü
-		if self.tarih_tolerans_gun > 0 and bt.get("date"):
-			doc_date = getdate(doc.posting_date)
+		if self.tarih_tolerans_gun > 0 and bt.get("date") and posting_date:
+			doc_date = getdate(posting_date)
 			bt_date = getdate(bt["date"])
 			if abs((doc_date - bt_date).days) > self.tarih_tolerans_gun:
 				return None
@@ -199,12 +224,12 @@ def validate_rule_constraints(rule_type: str, pattern: str | None, amount_tolera
 		return {
 			"doctype": self.hedef_doctype,
 			"name": doc.name,
-			"grand_total": doc.grand_total,
+			"grand_total": total,
 			"match_type": "regex",
 		}
 
 	def _find_by_party_amount(self, bt: dict) -> dict | None:
-		"""Tutar ve tarihe göre belge ara."""
+		"""Tutar ve tarihe göre kullanıcıya görünür belge ara."""
 		if not self.hedef_doctype:
 			return {"match_type": "keyword"}
 
@@ -212,31 +237,38 @@ def validate_rule_constraints(rule_type: str, pattern: str | None, amount_tolera
 		if not amount:
 			return None
 
-		filters = {
-			"docstatus": 1,
-			"grand_total": ["between", [abs(amount) - self.tutar_tolerans, abs(amount) + self.tutar_tolerans]],
-		}
+		filters = {"docstatus": 1}
+		meta = frappe.get_meta(self.hedef_doctype)
+		company = bt.get("company")
+		if company and meta.has_field("company"):
+			filters["company"] = company
+
+		if meta.has_field("grand_total"):
+			filters["grand_total"] = ["between", [abs(amount) - self.tutar_tolerans, abs(amount) + self.tutar_tolerans]]
+		elif meta.has_field("total_debit"):
+			filters["total_debit"] = ["between", [abs(amount) - self.tutar_tolerans, abs(amount) + self.tutar_tolerans]]
 
 		if self.tarih_tolerans_gun > 0 and bt.get("date"):
 			bt_date = getdate(bt["date"])
-			filters["posting_date"] = [
-				"between",
-				[add_days(bt_date, -self.tarih_tolerans_gun).isoformat(),
-				 add_days(bt_date, self.tarih_tolerans_gun).isoformat()],
-			]
+			if meta.has_field("posting_date"):
+				filters["posting_date"] = [
+					"between",
+					[add_days(bt_date, -self.tarih_tolerans_gun).isoformat(), add_days(bt_date, self.tarih_tolerans_gun).isoformat()],
+				]
 
-		docs = frappe.db.get_all(
-			self.hedef_doctype,
-			filters=filters,
-			fields=["name", "grand_total", "posting_date"],
-			limit=5,
-		)
+		docs = frappe.db.get_all(self.hedef_doctype, filters=filters, fields=["name"], limit=5)
+		permitted = []
+		for row in docs:
+			doc = frappe.get_doc(self.hedef_doctype, row.name)
+			if doc.has_permission("read"):
+				permitted.append(doc)
 
-		if len(docs) == 1:
+		if len(permitted) == 1:
+			total = flt(getattr(permitted[0], "grand_total", getattr(permitted[0], "total_debit", 0)))
 			return {
 				"doctype": self.hedef_doctype,
-				"name": docs[0].name,
-				"grand_total": docs[0].grand_total,
+				"name": permitted[0].name,
+				"grand_total": total,
 				"match_type": "keyword_amount",
 			}
 
@@ -246,7 +278,7 @@ def validate_rule_constraints(rule_type: str, pattern: str | None, amount_tolera
 @frappe.whitelist()
 @frappe.validate_and_sanitize_search_inputs
 def apply_matching_rules(docname: str) -> dict:
-	"""Bank Transaction'a tüm aktif kuralları uygula.
+	"""Bank Transaction'a izinli aktif kuralları uygula.
 
 	Args:
 		docname: Bank Transaction doküman adı
@@ -256,8 +288,11 @@ def apply_matching_rules(docname: str) -> dict:
 	"""
 	bt = frappe.get_doc("Bank Transaction", docname)
 	bt.check_permission("read")
-	if bt.bank_account and not frappe.has_permission("Bank Account", "read", doc=bt.bank_account):
-		frappe.throw(_("Bu banka hesabına erişim yetkiniz yok."), frappe.PermissionError)
+	company = None
+	if bt.bank_account:
+		bank_account = frappe.get_doc("Bank Account", bt.bank_account)
+		bank_account.check_permission("read")
+		company = getattr(bank_account, "company", None)
 
 	transaction = {
 		"description": bt.description or "",
@@ -267,6 +302,7 @@ def apply_matching_rules(docname: str) -> dict:
 		"withdrawal": flt(bt.withdrawal),
 		"iban": bt.bank_party_iban or "",
 		"bank_party_name": bt.bank_party_name or "",
+		"company": company,
 	}
 
 	rules = frappe.db.get_all(
@@ -278,6 +314,8 @@ def apply_matching_rules(docname: str) -> dict:
 
 	for rule_info in rules:
 		rule = frappe.get_doc("TR Mutabakat Kurali", rule_info.name)
+		if not validate_mutabakat_account_scope(rule.bank_account, bt.bank_account):
+			continue
 		result = rule.match(transaction)
 		if result:
 			return {
@@ -292,6 +330,8 @@ def apply_matching_rules(docname: str) -> dict:
 @frappe.whitelist()
 def install_default_rules() -> int:
 	"""Varsayılan mutabakat kurallarını yükle."""
+	if not validate_mutabakat_setup_permission():
+		frappe.throw(_("Varsayılan mutabakat kurallarını yalnızca System Manager yükleyebilir."), frappe.PermissionError)
 	defaults = [
 		{
 			"kural_adi": "Fatura No Regex",
@@ -349,7 +389,7 @@ def install_default_rules() -> int:
 	for entry in defaults:
 		if not frappe.db.exists("TR Mutabakat Kurali", entry["kural_adi"]):
 			doc = frappe.get_doc({"doctype": "TR Mutabakat Kurali", **entry})
-			doc.insert(ignore_permissions=True)
+			doc.insert()
 			frappe.db.commit()
 			count += 1
 
