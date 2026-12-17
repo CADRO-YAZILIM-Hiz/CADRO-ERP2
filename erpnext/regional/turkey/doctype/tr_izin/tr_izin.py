@@ -12,9 +12,9 @@
 from __future__ import annotations
 
 import frappe
-from frappe.model.document import Document
 from frappe import _
-from frappe.utils import flt, getdate, date_diff, add_days, add_years, today
+from frappe.model.document import Document
+from frappe.utils import add_days, add_years, date_diff, flt, getdate, today
 
 
 class TRIzin(Document):
@@ -79,8 +79,9 @@ class TRIzin(Document):
 		yil_basi = str(self.baslangic_tarihi)[:4] + "-01-01"
 		yil_sonu = str(self.baslangic_tarihi)[:4] + "-12-31"
 
-		kullanilan = frappe.db.sql(
-			"""
+		kullanilan = (
+			frappe.db.sql(
+				"""
 			SELECT COALESCE(SUM(izin_gun_sayisi), 0)
 			FROM `tabTR Izin`
 			WHERE personel = %s
@@ -90,8 +91,10 @@ class TRIzin(Document):
 				AND name != %s
 				AND docstatus < 2
 			""",
-			(self.personel, yil_basi, yil_sonu, self.name or ""),
-		)[0][0] or 0
+				(self.personel, yil_basi, yil_sonu, self.name or ""),
+			)[0][0]
+			or 0
+		)
 
 		self.kullanilan_izin = int(kullanilan)
 		self.kalan_izin = max(self.hak_edilen_izin - self.kullanilan_izin, 0)
@@ -121,8 +124,9 @@ def get_personel_izin_ozeti(personel: str) -> dict:
 	yil_sonu = str(today())[:4] + "-12-31"
 
 	# Yillik izin kullanim
-	yillik = frappe.db.sql(
-		"""
+	yillik = (
+		frappe.db.sql(
+			"""
 		SELECT COALESCE(SUM(izin_gun_sayisi), 0)
 		FROM `tabTR Izin`
 		WHERE personel = %s
@@ -131,8 +135,10 @@ def get_personel_izin_ozeti(personel: str) -> dict:
 			AND baslangic_tarihi BETWEEN %s AND %s
 			AND docstatus < 2
 		""",
-		(personel, yil_basi, yil_sonu),
-	)[0][0] or 0
+			(personel, yil_basi, yil_sonu),
+		)[0][0]
+		or 0
+	)
 
 	# Diger izinler
 	diger = frappe.db.sql(
@@ -159,9 +165,7 @@ def get_personel_izin_ozeti(personel: str) -> dict:
 
 	return {
 		"yillik_kullanilan": int(yillik),
-		"diger_izinler": [
-			{"tip": d.izin_tipi, "gun": int(d.gun)} for d in diger
-		],
+		"diger_izinler": [{"tip": d.izin_tipi, "gun": int(d.gun)} for d in diger],
 	}
 
 

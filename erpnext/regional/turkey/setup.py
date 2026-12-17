@@ -140,7 +140,10 @@ def setup_turkish_roles():
 def install_tax_calendar():
 	"""Install default Turkish tax calendar if not already present."""
 	try:
-		from erpnext.regional.turkey.doctype.tr_vergi_takvimi.tr_vergi_takvimi import install_default_tax_calendar
+		from erpnext.regional.turkey.doctype.tr_vergi_takvimi.tr_vergi_takvimi import (
+			install_default_tax_calendar,
+		)
+
 		install_default_tax_calendar()
 	except Exception:
 		pass
@@ -149,7 +152,10 @@ def install_tax_calendar():
 def install_banka_formatlari():
 	"""Install default Turkish bank CSV/XLSX format definitions."""
 	try:
-		from erpnext.regional.turkey.doctype.tr_banka_formati.tr_banka_formati import install_default_banka_formatlari
+		from erpnext.regional.turkey.doctype.tr_banka_formati.tr_banka_formati import (
+			install_default_banka_formatlari,
+		)
+
 		install_default_banka_formatlari()
 	except Exception:
 		pass
@@ -158,7 +164,10 @@ def install_banka_formatlari():
 def install_mutabakat_kurallari():
 	"""Install default reconciliation rules."""
 	try:
-		from erpnext.regional.turkey.doctype.tr_mutabakat_kurali.tr_mutabakat_kurali import install_default_rules
+		from erpnext.regional.turkey.doctype.tr_mutabakat_kurali.tr_mutabakat_kurali import (
+			install_default_rules,
+		)
+
 		install_default_rules()
 	except Exception:
 		pass

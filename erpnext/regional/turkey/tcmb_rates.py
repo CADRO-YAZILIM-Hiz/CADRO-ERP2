@@ -87,10 +87,10 @@ def fetch_tcmb_rates(force: bool = False) -> dict:
 	"""TCMB günlük kurlarını çekip Currency Exchange tablosuna yaz.
 
 	Args:
-		force: True ise aynı gün zaten kaydedilmiş olsa bile tekrar yazar.
+	        force: True ise aynı gün zaten kaydedilmiş olsa bile tekrar yazar.
 
 	Returns:
-		{"created": int, "skipped": int, "errors": [str], "date": str}
+	        {"created": int, "skipped": int, "errors": [str], "date": str}
 	"""
 	result: dict = {"created": 0, "skipped": 0, "errors": [], "date": ""}
 
@@ -152,7 +152,7 @@ def _fetch_and_parse_xml() -> tuple[ElementTree.Element, date | None]:
 	"""TCMB XML'ini indirip parse et. (bugün, son_gun) tuple döner.
 
 	Returns:
-		(root_element, bulletin_date)
+	        (root_element, bulletin_date)
 	"""
 	xml_bytes = fetch_tcmb_xml_bytes()
 
@@ -259,29 +259,33 @@ def _save_exchange_rates(
 
 	# Alış kuru (for_buying=1): Döviz alırken kullanılan kur
 	if forex_buying:
-		doc = frappe.get_doc({
-			"doctype": "Currency Exchange",
-			"date": bulletin_date,
-			"from_currency": erpnext_currency,
-			"to_currency": "TRY",
-			"exchange_rate": round(forex_buying, 6),
-			"for_buying": 1,
-			"for_selling": 0,
-		})
+		doc = frappe.get_doc(
+			{
+				"doctype": "Currency Exchange",
+				"date": bulletin_date,
+				"from_currency": erpnext_currency,
+				"to_currency": "TRY",
+				"exchange_rate": round(forex_buying, 6),
+				"for_buying": 1,
+				"for_selling": 0,
+			}
+		)
 		doc.insert(ignore_permissions=True)
 		frappe.db.commit()
 
 	# Satış kuru (for_selling=1): Döviz satarken kullanılan kur
 	if forex_selling:
-		doc = frappe.get_doc({
-			"doctype": "Currency Exchange",
-			"date": bulletin_date,
-			"from_currency": erpnext_currency,
-			"to_currency": "TRY",
-			"exchange_rate": round(forex_selling, 6),
-			"for_buying": 0,
-			"for_selling": 1,
-		})
+		doc = frappe.get_doc(
+			{
+				"doctype": "Currency Exchange",
+				"date": bulletin_date,
+				"from_currency": erpnext_currency,
+				"to_currency": "TRY",
+				"exchange_rate": round(forex_selling, 6),
+				"for_buying": 0,
+				"for_selling": 1,
+			}
+		)
 		doc.insert(ignore_permissions=True)
 		frappe.db.commit()
 
@@ -305,7 +309,9 @@ def _get_float(elem: ElementTree.Element, tag: str) -> float | None:
 
 def _already_fetched_today(bulletin_date: date) -> bool:
 	"""Aynı bülten tarihinde en az bir kur kaydedilmiş mi?"""
-	return bool(frappe.db.exists(
-		"Currency Exchange",
-		{"date": bulletin_date, "from_currency": "USD", "to_currency": "TRY"},
-	))
+	return bool(
+		frappe.db.exists(
+			"Currency Exchange",
+			{"date": bulletin_date, "from_currency": "USD", "to_currency": "TRY"},
+		)
+	)

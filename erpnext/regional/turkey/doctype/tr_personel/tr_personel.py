@@ -5,8 +5,8 @@
 from __future__ import annotations
 
 import frappe
-from frappe.model.document import Document
 from frappe import _
+from frappe.model.document import Document
 
 
 class TRPersonel(Document):
@@ -68,11 +68,7 @@ def validate_personel_scope(
 ) -> None:
 	"""Reject Employee links crossing company or department scope."""
 	validate_employee_company(personel_company, employee_company)
-	if (
-		personel_department
-		and employee_department
-		and personel_department != employee_department
-	):
+	if personel_department and employee_department and personel_department != employee_department:
 		frappe.throw(
 			_("Personel departmanı ({0}) ile Employee departmanı ({1}) aynı olmalıdır.").format(
 				personel_department, employee_department

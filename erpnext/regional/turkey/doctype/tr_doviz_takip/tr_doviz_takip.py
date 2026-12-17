@@ -9,9 +9,9 @@ TCMB efektif kur referansi ile calisir (manuel giris).
 from __future__ import annotations
 
 import frappe
-from frappe.model.document import Document
 from frappe import _
-from frappe.utils import flt, getdate, formatdate
+from frappe.model.document import Document
+from frappe.utils import flt, formatdate, getdate
 
 from erpnext.regional.turkey.doviz_degerleme import calculate_exchange_difference
 
@@ -62,7 +62,10 @@ class TRDovizTakip(Document):
 		from erpnext.regional.turkey.doviz_degerleme import validate_exchange_submit_permission
 
 		if not validate_exchange_submit_permission():
-			frappe.throw(_("Döviz değerleme onayı için Mali Müşavir veya System Manager rolü gereklidir."), frappe.PermissionError)
+			frappe.throw(
+				_("Döviz değerleme onayı için Mali Müşavir veya System Manager rolü gereklidir."),
+				frappe.PermissionError,
+			)
 		if self.journal_entry:
 			frappe.throw(_("Bu döviz işlemi için zaten muhasebe kaydı var."))
 		if not flt(self.kur_farki):
@@ -105,10 +108,10 @@ def get_doviz_pozisyonu(doviz_cinsi: str | None = None) -> dict:
 	"""Doviz pozisyon raporu.
 
 	Returns:
-		{
-			"doviz_bazinda": [{"cins": "USD", "alim": ..., "satim": ..., "net": ...}],
-			"toplam_tl_karsilik": ...
-		}
+	        {
+	                "doviz_bazinda": [{"cins": "USD", "alim": ..., "satim": ..., "net": ...}],
+	                "toplam_tl_karsilik": ...
+	        }
 	"""
 	if not validate_doviz_report_permission():
 		frappe.throw(_("Döviz pozisyon raporuna erişmeye yetkiniz yok."), frappe.PermissionError)
@@ -138,13 +141,15 @@ def get_doviz_pozisyonu(doviz_cinsi: str | None = None) -> dict:
 	result = []
 	for d in data:
 		net = flt(d.alim) - flt(d.satim)
-		result.append({
-			"doviz_cinsi": d.doviz_cinsi,
-			"alim": flt(d.alim, 2),
-			"satim": flt(d.satim, 2),
-			"net_pozisyon": flt(net, 2),
-			"tl_karsilik": flt(d.tl_toplam, 2),
-		})
+		result.append(
+			{
+				"doviz_cinsi": d.doviz_cinsi,
+				"alim": flt(d.alim, 2),
+				"satim": flt(d.satim, 2),
+				"net_pozisyon": flt(net, 2),
+				"tl_karsilik": flt(d.tl_toplam, 2),
+			}
+		)
 
 	return {
 		"doviz_bazinda": result,

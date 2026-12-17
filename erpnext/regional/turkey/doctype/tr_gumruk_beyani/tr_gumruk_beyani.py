@@ -5,8 +5,8 @@
 from __future__ import annotations
 
 import frappe
-from frappe.model.document import Document
 from frappe import _
+from frappe.model.document import Document
 from frappe.utils import flt
 
 from erpnext.regional.turkey.gumruk_maliyet import calculate_allocated_costs
@@ -32,7 +32,10 @@ class TRGumrukBeyani(Document):
 			return
 		for item in self.kalemler:
 			if flt(item.miktar) < 0 or flt(item.birim_fiyat) < 0 or flt(item.agirlik) < 0:
-				frappe.throw(_("Gümrük kalemlerinde miktar, birim fiyat ve ağırlık negatif olamaz."), frappe.ValidationError)
+				frappe.throw(
+					_("Gümrük kalemlerinde miktar, birim fiyat ve ağırlık negatif olamaz."),
+					frappe.ValidationError,
+				)
 			item.mal_bedeli = flt(flt(item.miktar or 1) * flt(item.birim_fiyat), 2)
 		allocated = calculate_allocated_costs(
 			[
@@ -49,8 +52,15 @@ class TRGumrukBeyani(Document):
 			self.diger_masraflar,
 			self.maliyet_dagitim_yontemi or "Esit",
 		)
-		for item, values in zip(self.kalemler, allocated):
-			for fieldname in ("mal_bedeli", "navlun_payi", "sigorta_payi", "ardiye_payi", "diger_masraflar_payi", "toplam_maliyet"):
+		for item, values in zip(self.kalemler, allocated, strict=True):
+			for fieldname in (
+				"mal_bedeli",
+				"navlun_payi",
+				"sigorta_payi",
+				"ardiye_payi",
+				"diger_masraflar_payi",
+				"toplam_maliyet",
+			):
 				setattr(item, fieldname, values[fieldname])
 		self.mal_bedeli = flt(sum(item.mal_bedeli for item in self.kalemler), 2)
 

@@ -78,6 +78,8 @@ ignore = [
     "F722", # syntax error in forward type annotation
     "W191", # indentation contains tabs
     "RUF001", # string contains ambiguous unicode character
+    "RUF002", # Turkish comments/docstrings legitimately use dotless ı
+    "RUF003", # Turkish comments/docstrings legitimately use dotless ı
 ]
 typing-modules = ["frappe.types.DF"]
 

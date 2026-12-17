@@ -16,10 +16,9 @@ Otomatik stopaj hesaplama ve muhtasar donemi takibi.
 from __future__ import annotations
 
 import frappe
-from frappe.model.document import Document
 from frappe import _
-from frappe.utils import flt, getdate, formatdate
-
+from frappe.model.document import Document
+from frappe.utils import flt, formatdate, getdate
 
 # Varsayilan stopaj oranlari (GVK 94)
 DEFAULT_ORANLAR = {
@@ -63,7 +62,9 @@ def validate_stopaj_duplicate(
 		},
 	)
 	if existing:
-		frappe.throw(_("Bu belge için zaten bir stopaj kaydı var: {0}").format(existing), frappe.ValidationError)
+		frappe.throw(
+			_("Bu belge için zaten bir stopaj kaydı var: {0}").format(existing), frappe.ValidationError
+		)
 
 
 class TRStopaj(Document):
@@ -86,7 +87,9 @@ class TRStopaj(Document):
 			if not account:
 				continue
 			if not self.company:
-				frappe.throw(_("Muhasebe hesabı seçildiğinde şirket alanı zorunludur."), frappe.ValidationError)
+				frappe.throw(
+					_("Muhasebe hesabı seçildiğinde şirket alanı zorunludur."), frappe.ValidationError
+				)
 			account_company = frappe.db.get_value("Account", account, "company")
 			if account_company != self.company:
 				frappe.throw(
@@ -114,7 +117,10 @@ class TRStopaj(Document):
 
 	def on_submit(self):
 		if not validate_stopaj_submit_permission():
-			frappe.throw(_("Stopaj onayı için Mali Müşavir veya System Manager rolü gereklidir."), frappe.PermissionError)
+			frappe.throw(
+				_("Stopaj onayı için Mali Müşavir veya System Manager rolü gereklidir."),
+				frappe.PermissionError,
+			)
 		if self.journal_entry:
 			frappe.throw(_("Bu stopaj için zaten muhasebe kaydı var."))
 		je = build_stopaj_journal_entry(self)
@@ -136,7 +142,9 @@ def build_stopaj_journal_entry(stopaj: dict | Document):
 	stopaj_hesabi = stopaj.get("stopaj_hesabi") if hasattr(stopaj, "get") else None
 	tutar = flt(stopaj.get("stopaj_tutari") if hasattr(stopaj, "get") else 0, 2)
 	if not company or not gider_hesabi or not stopaj_hesabi or tutar <= 0:
-		frappe.throw(_("Stopaj muhasebesi için şirket, hesaplar ve pozitif tutar gereklidir."), frappe.ValidationError)
+		frappe.throw(
+			_("Stopaj muhasebesi için şirket, hesaplar ve pozitif tutar gereklidir."), frappe.ValidationError
+		)
 	for account in (gider_hesabi, stopaj_hesabi):
 		account_company = frappe.db.get_value("Account", account, "company")
 		if account_company != company:
@@ -155,10 +163,10 @@ def get_muhtasar_ozeti(donem: str) -> dict:
 	"""Belirli bir muhtasar donemi icin stopaj ozeti.
 
 	Args:
-		donem: "2026/01" formatinda muhtasar donemi
+	        donem: "2026/01" formatinda muhtasar donemi
 
 	Returns:
-		Stopaj turune gore toplamlar
+	        Stopaj turune gore toplamlar
 	"""
 	data = frappe.db.sql(
 		"""
@@ -177,8 +185,7 @@ def get_muhtasar_ozeti(donem: str) -> dict:
 	return {
 		"donem": donem,
 		"kalemler": [
-			{"stopaj_turu": d.stopaj_turu, "adet": d.adet, "toplam": flt(d.toplam, 2)}
-			for d in data
+			{"stopaj_turu": d.stopaj_turu, "adet": d.adet, "toplam": flt(d.toplam, 2)} for d in data
 		],
 		"genel_toplam": flt(genel_toplam, 2),
 	}
