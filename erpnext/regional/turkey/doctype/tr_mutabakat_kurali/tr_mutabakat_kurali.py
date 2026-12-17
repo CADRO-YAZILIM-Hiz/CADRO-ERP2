@@ -130,9 +130,26 @@ class TRMutabakatKurali(Document):
 		iban = bt.get("iban", "")
 		if not iban:
 			return None
-		bank_account = frappe.db.get_value("Bank Account", {"iban": iban}, ["party_type", "party"])
-		if bank_account and bank_account[0]:
-			return {"party_type": bank_account[0], "party": bank_account[1], "match_type": "iban"}
+		bank_account = frappe.db.get_value(
+			"Bank Account", {"iban": iban}, ["party_type", "party", "name"], as_dict=True
+		)
+		if not bank_account:
+			return None
+		counterparty_doctype = bank_account.party_type
+		counterparty_name = bank_account.party
+		if counterparty_doctype not in ("Customer", "Supplier"):
+			return None
+		if not frappe.db.exists(counterparty_doctype, counterparty_name):
+			return None
+		counterparty = frappe.get_doc(counterparty_doctype, counterparty_name)
+		if not validate_counterparty_permission(
+			counterparty_doctype, counterparty_name, counterparty.has_permission("read")
+		):
+			return None
+		counterparty_bank_account = frappe.get_doc("Bank Account", bank_account.name)
+		if not counterparty_bank_account.has_permission("read"):
+			return None
+		return {"party_type": bank_account.party_type, "party": bank_account.party, "match_type": "iban"}
 		return None
 
 	def _match_amount_exact(self, bt: dict) -> dict | None:
@@ -181,7 +198,10 @@ class TRMutabakatKurali(Document):
 		if company and meta.has_field("company"):
 			filters["company"] = company
 		if self.hedef_doctype == "Payment Entry":
-			filters["paid_amount"] = [
+			amount_field = (
+				"paid_amount_after_tax" if meta.has_field("paid_amount_after_tax") else "paid_amount"
+			)
+			filters[amount_field] = [
 				"between",
 				[abs(amount) - self.tutar_tolerans, abs(amount) + self.tutar_tolerans],
 			]
@@ -204,7 +224,7 @@ class TRMutabakatKurali(Document):
 					add_days(bt_date, self.tarih_tolerans_gun).isoformat(),
 				],
 			]
-		docs = frappe.db.get_all(self.hedef_doctype, filters=filters, fields=["name"], limit=5)
+		docs = frappe.db.get_all(self.hedef_doctype, filters=filters, fields=["name"])
 		permitted = []
 		for row in docs:
 			doc = frappe.get_doc(self.hedef_doctype, row.name)
@@ -215,6 +235,7 @@ class TRMutabakatKurali(Document):
 				self.hedef_doctype,
 				{
 					"grand_total": getattr(permitted[0], "grand_total", 0),
+					"paid_amount_after_tax": getattr(permitted[0], "paid_amount_after_tax", 0),
 					"paid_amount": getattr(permitted[0], "paid_amount", 0),
 					"base_paid_amount": getattr(permitted[0], "base_paid_amount", 0),
 					"total_debit": getattr(permitted[0], "total_debit", 0),
@@ -229,12 +250,25 @@ class TRMutabakatKurali(Document):
 		return None
 
 
+def validate_counterparty_permission(
+	counterparty_doctype: str, counterparty_name: str, has_read_permission: bool
+) -> bool:
+	"""Return whether an IBAN counterparty can be disclosed."""
+	return bool(
+		counterparty_doctype in ("Customer", "Supplier") and counterparty_name and has_read_permission
+	)
+
+
 def get_target_document_amount(doctype: str, document: dict) -> float:
 	"""Return the reconciliation amount field for supported target doctypes."""
 	if doctype in ("Sales Invoice", "Purchase Invoice"):
 		return flt(document.get("grand_total"))
 	if doctype == "Payment Entry":
-		return flt(document.get("paid_amount") or document.get("base_paid_amount"))
+		return flt(
+			document.get("paid_amount_after_tax")
+			or document.get("paid_amount")
+			or document.get("base_paid_amount")
+		)
 	if doctype == "Journal Entry":
 		return flt(document.get("total_debit"))
 	return 0.0
@@ -269,8 +303,13 @@ def validate_rule_constraints(
 			raise frappe.ValidationError(_("Regex deseni 256 karakteri geçemez."))
 		try:
 			re.compile(pattern or "")
-			dangerous_repetition = re.search(r"\([^)]*[+*][^)]*\)[+*]", pattern or "")
-			if dangerous_repetition:
+			dangerous_repetition = re.search(
+				r"\([^)]*(?:[+*]|\{[0-9]+,?[0-9]*\})[^)]*\)(?:[+*]|\{[0-9]+,?[0-9]*\})", pattern or ""
+			)
+			brace_nested = re.search(
+				r"[+*]?\([^)]*\{[0-9]+,?[0-9]*\}[^)]*\)(?:[+*]|\{[0-9]+,?[0-9]*\})", pattern or ""
+			)
+			if dangerous_repetition or brace_nested:
 				raise frappe.ValidationError(_("Regex deseni tehlikeli tekrar kombinasyonu içeriyor."))
 		except re.error as error:
 			raise frappe.ValidationError(_("Geçersiz regex deseni: {0}").format(str(error))) from error

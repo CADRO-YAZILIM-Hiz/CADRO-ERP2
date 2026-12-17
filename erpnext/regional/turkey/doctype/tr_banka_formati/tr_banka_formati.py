@@ -22,6 +22,11 @@ MAX_STATEMENT_BYTES = 16 * 1024 * 1024
 MAX_STATEMENT_ROWS = 10000
 
 
+def validate_format_document_permission(document, has_read_permission: bool) -> bool:
+	"""Ensure a format result is visible only to a permitted document reader."""
+	return bool(document and has_read_permission)
+
+
 def _parse_turkish_amount(value: object) -> float:
 	if isinstance(value, int | float):
 		amount = float(value)
@@ -72,15 +77,25 @@ def parse_turkish_bank_statement(
 		frappe.throw(_("Ekstrede date eşleşmesi bulunmalıdır."), frappe.ValidationError)
 
 	rows: list[list[object]] = []
+	workbook = None
 	if file_type.upper() == "CSV":
 		text = content.decode("utf-8-sig", errors="strict")
 		reader = csv.reader(io.StringIO(text), delimiter=delimiter or ",")
-		rows = list(reader)
+		for row_number, row in enumerate(reader):
+			if row_number >= MAX_STATEMENT_ROWS:
+				frappe.throw(_("Banka ekstresi 10.000 satır sınırını aşıyor."), frappe.ValidationError)
+			rows.append(row)
 	elif file_type.upper() in ("XLSX", "XLS"):
-		workbook = openpyxl.load_workbook(io.BytesIO(content), read_only=True, data_only=True)
-		worksheet = workbook.active
-		rows = list(worksheet.iter_rows(values_only=True))
-		workbook.close()
+		try:
+			workbook = openpyxl.load_workbook(io.BytesIO(content), read_only=True, data_only=True)
+			worksheet = workbook.active
+			for row_number, row in enumerate(worksheet.iter_rows(values_only=True)):
+				if row_number >= MAX_STATEMENT_ROWS:
+					frappe.throw(_("Banka ekstresi 10.000 satır sınırını aşıyor."), frappe.ValidationError)
+				rows.append(row)
+		finally:
+			if workbook:
+				workbook.close()
 	else:
 		frappe.throw(_("Desteklenmeyen banka ekstresi türü: {0}").format(file_type), frappe.ValidationError)
 
@@ -104,7 +119,7 @@ def parse_turkish_bank_statement(
 			_("Eksik banka kolonları: {0}").format(", ".join(missing_headers)), frappe.ValidationError
 		)
 
-	data_start = header_index + 1 if file_type.upper() in ("XLSX", "XLS") else max(start_row, 1)
+	data_start = header_index + 1 if file_type.upper() in ("XLSX", "XLS") else max(start_row - 1, 1)
 	parsed: list[dict] = []
 	for row in rows[data_start:]:
 		if not row or all(value is None or str(value).strip() == "" for value in row):
@@ -186,6 +201,8 @@ def get_banka_formati(banka_adi: str) -> dict | None:
 
 	if format_name:
 		doc = frappe.get_doc("TR Banka Formati", format_name)
+		if not validate_format_document_permission(doc, doc.has_permission("read")):
+			frappe.throw(_("Bu banka formatını görüntüleme yetkiniz yok."), frappe.PermissionError)
 		result = {
 			"banka_adi": doc.banka_adi,
 			"dosya_tipi": doc.dosya_tipi,
