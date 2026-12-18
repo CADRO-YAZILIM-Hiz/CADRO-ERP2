@@ -5,7 +5,6 @@ from __future__ import annotations
 from decimal import ROUND_HALF_UP, Decimal
 
 import frappe
-from frappe import _
 
 
 class DovizDegerlemeError(ValueError):
@@ -32,7 +31,7 @@ def calculate_exchange_difference(
 	valuation_rate: float | int,
 ) -> dict[str, float | str]:
 	"""Calculate historical TL, valuation TL and gain/loss direction."""
-	amount = _money(foreign_amount)
+	amount = Decimal(str(foreign_amount))
 	old_rate = _rate(historical_rate)
 	new_rate = _rate(valuation_rate)
 	if amount <= 0 or old_rate <= 0 or new_rate <= 0:
