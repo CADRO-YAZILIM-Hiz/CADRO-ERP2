@@ -5,25 +5,10 @@ from __future__ import annotations
 import frappe
 from frappe.tests import IntegrationTestCase
 
+from erpnext.accounts.utils import get_fiscal_years
+
 
 def make_stopaj_accounts(abbr="CTS1"):
-	# A savepoint rollback does not invalidate the fiscal year cache.
-	if not frappe.db.exists(
-		"Fiscal Year",
-		{
-			"disabled": 0,
-			"year_start_date": ["<=", "2027-01-01"],
-			"year_end_date": [">=", "2027-01-01"],
-		},
-	):
-		frappe.get_doc(
-			{
-				"doctype": "Fiscal Year",
-				"year": "2027",
-				"year_start_date": "2027-01-01",
-				"year_end_date": "2027-12-31",
-			}
-		).insert(ignore_permissions=True)
 	if not frappe.db.exists("Warehouse Type", "Transit"):
 		frappe.get_doc({"doctype": "Warehouse Type", "name": "Transit"}).insert(ignore_permissions=True)
 
@@ -40,6 +25,20 @@ def make_stopaj_accounts(abbr="CTS1"):
 	)
 	if not frappe.db.exists("Company", company_name):
 		company.insert(ignore_permissions=True)
+
+	# A previous test may have rolled back a year without invalidating the cache.
+	frappe.cache.hdel("fiscal_years", company_name)
+	if not get_fiscal_years("2027-01-01", company=company_name, raise_on_missing=False):
+		frappe.get_doc(
+			{
+				"doctype": "Fiscal Year",
+				"year": f"_Test Stopaj 2027 {abbr} {frappe.generate_hash(length=6)}",
+				"year_start_date": "2027-01-01",
+				"year_end_date": "2027-12-31",
+				"companies": [{"company": company_name}],
+			}
+		).insert(ignore_permissions=True)
+
 	links = {"company": company_name}
 	for field, number, name, parent in (
 		("gider_hesabi", "770.01", "Stopaj Gideri", "Expenses"),
@@ -92,6 +91,14 @@ class TestStopajAccountingIntegration(IntegrationTestCase):
 				**(accounts or self.accounts),
 			}
 		)
+
+	def test_posting_date_has_a_fiscal_year_for_each_company(self):
+		for accounts in (self.accounts, self.other_accounts):
+			doc = self._new_stopaj(accounts)
+			with self.subTest(company=doc.company):
+				self.assertTrue(
+					get_fiscal_years(doc.stopaj_tarihi, company=doc.company, raise_on_missing=False)
+				)
 
 	def test_same_document_in_another_company_is_allowed(self):
 		self._new_stopaj().insert(ignore_permissions=True)
