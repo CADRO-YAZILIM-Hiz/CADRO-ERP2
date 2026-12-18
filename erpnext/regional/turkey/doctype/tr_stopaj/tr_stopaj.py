@@ -46,14 +46,20 @@ def validate_stopaj_amounts(odeme_tutari: float, stopaj_orani: float) -> None:
 
 
 def validate_stopaj_duplicate(
-	stopaj_tarihi: str, stopaj_turu: str, belge_no: str | None, current_name: str | None = None
+	stopaj_tarihi: str,
+	stopaj_turu: str,
+	belge_no: str | None,
+	current_name: str | None = None,
+	*,
+	company: str | None = None,
 ) -> None:
-	"""Reject duplicate non-cancelled withholding records for one source document."""
+	"""Reject active duplicates within the supplied company."""
 	if not belge_no:
 		return
 	existing = frappe.db.exists(
 		"TR Stopaj",
 		{
+			**({"company": company} if company else {}),
 			"stopaj_tarihi": stopaj_tarihi,
 			"stopaj_turu": stopaj_turu,
 			"belge_no": belge_no,
@@ -74,7 +80,9 @@ class TRStopaj(Document):
 		if not self.company:
 			frappe.throw(_("Stopaj için şirket gereklidir."))
 		validate_stopaj_amounts(self.odeme_tutari, self.stopaj_orani)
-		validate_stopaj_duplicate(self.stopaj_tarihi, self.stopaj_turu, self.belge_no, self.name)
+		validate_stopaj_duplicate(
+			self.stopaj_tarihi, self.stopaj_turu, self.belge_no, self.name, company=self.company
+		)
 		self._validate_account_company()
 		self._hesapla_stopaj()
 		if not self.muhtasar_donemi:
