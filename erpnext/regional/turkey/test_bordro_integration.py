@@ -2,31 +2,35 @@
 
 from __future__ import annotations
 
+from unittest.mock import patch
+
 import frappe
 from frappe.tests import IntegrationTestCase
-from frappe.utils import today
+
+from erpnext.accounts.utils import get_fiscal_years
+from erpnext.regional.turkey.doctype.tr_bordro.tr_bordro import approve_bordro_second_level
+from erpnext.regional.turkey.sgk_bildirge import build_bulk_sgk_bildirge_payload, build_sgk_bildirge_payload
 
 
 class TestBordroAccountingIntegration(IntegrationTestCase):
-	def _remove_existing_bordrolar(self):
-		for name in frappe.get_all("TR Bordro", {"personel": self.personel.name}, pluck="name"):
-			bordro = frappe.get_doc("TR Bordro", name)
-			if bordro.docstatus == 1:
-				bordro.cancel()
-			if frappe.db.exists("TR Bordro", name):
-				frappe.delete_doc("TR Bordro", name, force=True, ignore_permissions=True)
+	def setUp(self):
+		super().setUp()
+		frappe.db.savepoint("before_payroll")
+		self.addCleanup(frappe.db.rollback, save_point="before_payroll")
 
 	@classmethod
 	def setUpClass(cls):
 		super().setUpClass()
 		cls.company = "Faz 9 Bordro Company"
-		for stale_personel in frappe.get_all("TR Personel", {"sicil_no": "FAZ9-001"}, pluck="name"):
-			for bordro_name in frappe.get_all("TR Bordro", {"personel": stale_personel}, pluck="name"):
-				bordro = frappe.get_doc("TR Bordro", bordro_name)
-				if bordro.docstatus == 1:
-					bordro.cancel()
-				frappe.delete_doc("TR Bordro", bordro_name, force=True, ignore_permissions=True)
-			frappe.delete_doc("TR Personel", stale_personel, force=True, ignore_permissions=True)
+		if not get_fiscal_years("2027-03-15", raise_on_missing=False):
+			frappe.get_doc(
+				{
+					"doctype": "Fiscal Year",
+					"year": "2027",
+					"year_start_date": "2027-01-01",
+					"year_end_date": "2027-12-31",
+				}
+			).insert()
 		if not frappe.db.exists("Warehouse Type", "Transit"):
 			frappe.get_doc({"doctype": "Warehouse Type", "name": "Transit"}).insert(ignore_permissions=True)
 		if not frappe.db.exists("Company", cls.company):
@@ -40,12 +44,12 @@ class TestBordroAccountingIntegration(IntegrationTestCase):
 				}
 			).insert(ignore_permissions=True)
 		cls._ensure_payroll_accounts()
-		cls._ensure_journal_counter()
 		cls.personel = frappe.get_doc(
 			{
 				"doctype": "TR Personel",
 				"ad_soyad": "Faz 9 Bordro Test",
-				"sicil_no": "FAZ9-001",
+				"sicil_no": frappe.generate_hash(length=10),
+				"sgk_no": "12345678901",
 				"tc_kimlik_no": "10000000146",
 				"ise_giris_tarihi": "2026-01-01",
 				"brut_ucret": 30000,
@@ -53,7 +57,6 @@ class TestBordroAccountingIntegration(IntegrationTestCase):
 				"company": cls.company,
 			}
 		).insert(ignore_permissions=True)
-		frappe.db.commit()
 
 	@classmethod
 	def _ensure_payroll_accounts(cls):
@@ -87,65 +90,21 @@ class TestBordroAccountingIntegration(IntegrationTestCase):
 				}
 			).insert(ignore_permissions=True)
 
-	@classmethod
-	def _ensure_journal_counter(cls):
-		path = frappe.get_app_path(
-			"erpnext", "regional", "turkey", "doctype", "tr_yevmiye_numarasi", "tr_yevmiye_numarasi.json"
-		)
-		from frappe.modules.import_file import import_file_by_path
-
-		if not frappe.db.exists("DocType", "TR Yevmiye Numarasi"):
-			import_file_by_path(path, force=True, ignore_version=True)
-			frappe.db.commit()
-		from erpnext.accounts.utils import get_fiscal_year
-
-		fiscal_year = str(get_fiscal_year("2026-11-01", company=cls.company)[0])
-		counter_name = frappe.db.get_value(
-			"TR Yevmiye Numarasi", {"company": cls.company, "fiscal_year": fiscal_year}, "name"
-		)
-		existing = counter_name
-		if not existing:
-			frappe.get_doc(
-				{
-					"doctype": "TR Yevmiye Numarasi",
-					"company": cls.company,
-					"fiscal_year": fiscal_year,
-					"current_number": 0,
-					"prefix": "YVM-",
-				}
-			).insert(ignore_permissions=True)
-
-	@classmethod
-	def tearDownClass(cls):
-		for bordro_name in frappe.get_all("TR Bordro", {"personel": cls.personel.name}, pluck="name"):
-			bordro = frappe.get_doc("TR Bordro", bordro_name)
-			if bordro.docstatus == 1:
-				bordro.cancel()
-			if bordro.journal_entry and frappe.db.exists("Journal Entry", bordro.journal_entry):
-				journal_entry = frappe.get_doc("Journal Entry", bordro.journal_entry)
-				if journal_entry.docstatus == 1:
-					journal_entry.cancel()
-			if frappe.db.exists("TR Bordro", bordro_name):
-				frappe.delete_doc("TR Bordro", bordro_name, force=True, ignore_permissions=True)
-		if getattr(cls, "personel", None) and frappe.db.exists("TR Personel", cls.personel.name):
-			frappe.delete_doc("TR Personel", cls.personel.name, force=True, ignore_permissions=True)
-			frappe.db.commit()
-		super().tearDownClass()
-
-	def test_bordro_calculates_and_has_no_duplicate_before_submit(self):
-		self._remove_existing_bordrolar()
-		bordro = frappe.get_doc(
+	def _make_bordro(self):
+		return frappe.get_doc(
 			{
 				"doctype": "TR Bordro",
 				"personel": self.personel.name,
-				"donem": "2026-12-01",
+				"donem": "2027-03-15",
 				"durum": "Taslak",
 				"calisma_gunu": 30,
 			}
 		).insert(ignore_permissions=True)
+
+	def test_bordro_calculates_and_has_no_duplicate_before_submit(self):
+		bordro = self._make_bordro()
 		self.assertGreater(bordro.net_ucret, 0)
 		self.assertFalse(bordro.journal_entry)
-		bordro.delete(ignore_permissions=True)
 
 	def test_bordro_rejects_personel_without_read_permission(self):
 		from erpnext.regional.turkey.doctype.tr_bordro.tr_bordro import validate_bordro_personel_access
@@ -153,9 +112,9 @@ class TestBordroAccountingIntegration(IntegrationTestCase):
 		with self.assertRaises(frappe.PermissionError):
 			validate_bordro_personel_access(self.personel.name, False)
 
-	def test_approved_unpaid_leave_reduces_payroll_days(self):
-		self._remove_existing_bordrolar()
-		izin = frappe.get_doc(
+	@patch("erpnext.regional.turkey.doctype.tr_izin.tr_izin.today", return_value="2027-03-01")
+	def test_approved_unpaid_leave_reduces_payroll_days(self, _today):
+		frappe.get_doc(
 			{
 				"doctype": "TR Izin",
 				"personel": self.personel.name,
@@ -165,38 +124,28 @@ class TestBordroAccountingIntegration(IntegrationTestCase):
 				"bitis_tarihi": "2027-03-12",
 			}
 		).insert(ignore_permissions=True)
-		try:
-			bordro = frappe.get_doc(
-				{
-					"doctype": "TR Bordro",
-					"personel": self.personel.name,
-					"donem": "2027-03-01",
-					"durum": "Taslak",
-					"calisma_gunu": 30,
-				}
-			)
-			bordro.insert(ignore_permissions=True)
+		bordro = self._make_bordro()
+		self.assertEqual(bordro.calisma_gunu, 27)
+		self.assertEqual(bordro.ucretsiz_izin_gunu, 3)
+		self.assertEqual(bordro.sgk_matrah, 27000)
+		for action in (bordro.save, bordro.submit):
+			action()
+			bordro.reload()
 			self.assertEqual(bordro.calisma_gunu, 27)
 			self.assertEqual(bordro.sgk_matrah, 27000)
-			bordro.save(ignore_permissions=True)
-			self.assertEqual(bordro.calisma_gunu, 27)
 			self.assertEqual(bordro.ucretsiz_izin_gunu, 3)
-			bordro.delete(ignore_permissions=True)
-		finally:
-			izin.delete(ignore_permissions=True)
+		je = frappe.get_doc("Journal Entry", bordro.journal_entry)
+		self.assertEqual(je.docstatus, 1)
+		self.assertEqual(je.total_debit, je.total_credit)
+		wage = frappe.db.get_value("Account", {"account_number": "632.01", "company": self.company})
+		self.assertEqual(sum(row.debit for row in je.accounts if row.account == wage), 27000)
+		employee = build_sgk_bildirge_payload(bordro.name)["employees"][0]
+		totals = build_bulk_sgk_bildirge_payload(self.company, "2027-03")["totals"]
+		for values in (employee, totals):
+			self.assertEqual((values["days"], values["gross"], values["sgk_base"]), (27, 27000, 27000))
 
 	def test_bordro_submit_is_idempotent_and_cancel_reverses_journal_entry(self):
-		self._remove_existing_bordrolar()
-		bordro = frappe.get_doc(
-			{
-				"doctype": "TR Bordro",
-				"personel": self.personel.name,
-				"donem": "2027-04-01",
-				"durum": "Taslak",
-				"calisma_gunu": 30,
-			}
-		)
-		bordro.insert(ignore_permissions=True)
+		bordro = self._make_bordro()
 
 		bordro.submit()
 		bordro.reload()
@@ -222,18 +171,18 @@ class TestBordroAccountingIntegration(IntegrationTestCase):
 		self.assertEqual(frappe.db.get_value("Journal Entry", journal_entry_name, "docstatus"), 2)
 
 	def test_second_approval_requires_different_system_manager(self):
-		from erpnext.regional.turkey.doctype.tr_bordro.tr_bordro import approve_bordro_second_level
-
-		self.assertRaises(
-			frappe.ValidationError,
-			approve_bordro_second_level,
-			"TEST-BORDRO-SUBMIT",
-		)
+		bordro = self._make_bordro().submit()
+		with self.assertRaises(frappe.ValidationError):
+			approve_bordro_second_level(bordro.name)
+		bordro.reload()
+		self.assertFalse(bordro.second_approved_by)
 
 	def test_second_approval_cannot_be_repeated(self):
-		from erpnext.regional.turkey.doctype.tr_bordro.tr_bordro import approve_bordro_second_level
-
-		frappe.db.set_value("TR Bordro", "TEST-BORDRO-SUBMIT", "approved_by", "System Manager")
-		frappe.db.set_value("TR Bordro", "TEST-BORDRO-SUBMIT", "second_approved_by", "Administrator")
+		bordro = self._make_bordro().submit()
+		bordro.db_set("approved_by", "first@example.com")
+		approve_bordro_second_level(bordro.name)
+		bordro.reload()
+		self.assertEqual(bordro.second_approved_by, frappe.session.user)
+		self.assertIsNotNone(bordro.second_approved_at)
 		with self.assertRaises(frappe.ValidationError):
-			approve_bordro_second_level("TEST-BORDRO-SUBMIT")
+			approve_bordro_second_level(bordro.name)

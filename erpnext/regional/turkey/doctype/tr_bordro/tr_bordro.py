@@ -123,7 +123,7 @@ class TRBordro(Document):
 			puantaj_gunu = 30
 		else:
 			puantaj_gunu = cint(self.calisma_gunu) + cint(self.ucretsiz_izin_gunu)
-		period_start = str(self.donem)[:10]
+		period_start = str(get_first_day(self.donem))
 		period_end = str(get_last_day(self.donem))
 		from erpnext.regional.turkey.doctype.tr_izin.tr_izin import get_approved_unpaid_leave_days
 
