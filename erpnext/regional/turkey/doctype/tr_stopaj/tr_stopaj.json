@@ -26,7 +26,6 @@
   "donem",
   "muhtasar_donemi",
   "section_break_muhasebe",
-  "company",
   "gider_hesabi",
   "stopaj_hesabi",
   "journal_entry",
@@ -140,12 +139,6 @@
    "fieldname": "section_break_muhasebe",
    "fieldtype": "Section Break",
    "label": "Muhasebe Bağlantısı"
-  },
-  {
-   "fieldname": "company",
-   "fieldtype": "Link",
-   "label": "Şirket",
-   "options": "Company"
   },
   {
    "fieldname": "gider_hesabi",
