@@ -11,8 +11,9 @@ from __future__ import annotations
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import flt, formatdate, getdate
+from frappe.utils import flt
 
+import erpnext
 from erpnext.regional.turkey.doviz_degerleme import calculate_exchange_difference
 
 
@@ -40,6 +41,7 @@ class TRDovizTakip(Document):
 		"""Calculate valuation difference when a valuation rate is supplied."""
 		degerleme_kuru = flt(self.get("degerleme_kuru"))
 		if not degerleme_kuru:
+			self.kur_farki = 0
 			return
 		result = calculate_exchange_difference(self.doviz_tutari, self.doviz_kuru, degerleme_kuru)
 		self.kur_farki = result["difference"]
@@ -82,6 +84,9 @@ class TRDovizTakip(Document):
 			position_account=self.pozisyon_hesabi,
 			posting_date=self.islem_tarihi,
 		)
+		for row in je.accounts:
+			if row.account != self.pozisyon_hesabi:
+				row.cost_center = erpnext.get_default_cost_center(self.company)
 		je.insert(ignore_permissions=True)
 		je.submit()
 		self.db_set("journal_entry", je.name)
