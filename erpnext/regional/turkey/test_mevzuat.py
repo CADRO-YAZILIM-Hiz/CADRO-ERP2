@@ -14,6 +14,18 @@ from frappe.utils import flt
 
 
 class TestStopaj(IntegrationTestCase):
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		from erpnext.regional.turkey.test_stopaj_integration import make_stopaj_accounts
+
+		cls.accounts = make_stopaj_accounts()
+
+	def setUp(self):
+		super().setUp()
+		frappe.db.savepoint("before_stopaj_accounts")
+		self.addCleanup(frappe.db.rollback, save_point="before_stopaj_accounts")
+
 	def test_stopaj_rejects_negative_gross_payment(self):
 		from erpnext.regional.turkey.doctype.tr_stopaj.tr_stopaj import validate_stopaj_amounts
 
@@ -32,20 +44,20 @@ class TestStopaj(IntegrationTestCase):
 		existing = frappe.get_doc(
 			{
 				"doctype": "TR Stopaj",
+				**self.accounts,
 				"stopaj_tarihi": "2027-01-01",
 				"stopaj_turu": "Kira Stopajı",
-				"belge_no": "DUP-STOPAJ-001",
+				"belge_no": frappe.generate_hash(length=12),
 				"odeme_tutari": 1000,
 				"stopaj_orani": 20,
 				"alici_adi": "Test Kiraya Veren",
 				"alici_vergi_no": "1111111111",
 			}
 		).insert(ignore_permissions=True)
-		try:
-			with self.assertRaises(frappe.ValidationError):
-				validate_stopaj_duplicate("2027-01-01", "Kira Stopajı", "DUP-STOPAJ-001", "different-stopaj")
-		finally:
-			existing.delete(ignore_permissions=True)
+		with self.assertRaisesRegex(frappe.ValidationError, existing.name):
+			validate_stopaj_duplicate(
+				existing.stopaj_tarihi, existing.stopaj_turu, existing.belge_no, company=existing.company
+			)
 
 	def test_doctype_exists(self):
 		self.assertTrue(frappe.db.exists("DocType", "TR Stopaj"))
@@ -92,11 +104,9 @@ class TestStopaj(IntegrationTestCase):
 		je = build_stopaj_journal_entry(
 			{
 				"name": "STOPAJ-TEST",
-				"company": "Faz 9 Bordro Company",
+				**self.accounts,
 				"stopaj_tarihi": "2027-01-01",
 				"stopaj_tutari": 2000,
-				"gider_hesabi": "Expenses - F9BC",
-				"stopaj_hesabi": "Current Liabilities - F9BC",
 			}
 		)
 		self.assertEqual(len(je.accounts), 2)
