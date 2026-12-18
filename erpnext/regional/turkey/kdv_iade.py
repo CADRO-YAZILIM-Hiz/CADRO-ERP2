@@ -6,6 +6,7 @@ return or submit data to the tax authority.
 
 from __future__ import annotations
 
+from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 
 
@@ -19,19 +20,24 @@ def sum_invoice_vat(invoices: list[dict], company: str, period: str) -> float:
 	Credit notes (``is_return``) carry negative VAT and reduce the period's
 	output VAT; a negative amount on a regular invoice is rejected.
 	"""
-	if not company or len(period) != 7 or period[4] != "-":
+	if not company or not isinstance(period, str) or len(period) != 7 or period[4] != "-":
 		raise KdvIadeError("Şirket ve YYYY-MM dönemi gereklidir.")
+	try:
+		date.fromisoformat(f"{period}-01")
+	except ValueError as exc:
+		raise KdvIadeError("Geçersiz KDV iade dönemi.") from exc
 	total = 0.0
 	for invoice in invoices:
+		if (
+			invoice.get("docstatus") != 1
+			or invoice.get("company") != company
+			or str(invoice.get("posting_date", ""))[:7] != period
+		):
+			continue
 		vat = float(invoice.get("vat", 0))
 		if vat < 0 and not invoice.get("is_return"):
 			raise KdvIadeError("İade faturası olmayan belgede KDV tutarı negatif olamaz.")
-		if (
-			invoice.get("docstatus") == 1
-			and invoice.get("company") == company
-			and str(invoice.get("posting_date", ""))[:7] == period
-		):
-			total += vat
+		total += vat
 	return round(total, 2)
 
 

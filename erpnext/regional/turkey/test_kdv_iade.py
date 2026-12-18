@@ -33,17 +33,17 @@ class TestKdvIadeCalculation(unittest.TestCase):
 		self.assertEqual(result["gross_entitlement"], 0)
 		self.assertEqual(result["approved_amount"], 0)
 
-	def test_refund_cannot_be_negative_or_exceed_available_entitlement(self):
+	def test_prior_refunds_exhaust_eligible_amount(self):
 		from erpnext.regional.turkey.kdv_iade import calculate_refund_entitlement
 
 		result = calculate_refund_entitlement(
-			output_vat=8000,
+			output_vat=1000,
 			input_vat=5000,
 			eligible_refundable_vat=2000,
-			prior_refunds=0,
+			prior_refunds=2500,
 			requested_refund=1000,
 		)
-		self.assertEqual(result["gross_entitlement"], 0)
+		self.assertEqual(result["gross_entitlement"], 2000)
 		self.assertEqual(result["available_entitlement"], 0)
 		self.assertEqual(result["approved_amount"], 0)
 
