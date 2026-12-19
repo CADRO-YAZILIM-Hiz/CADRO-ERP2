@@ -77,7 +77,8 @@ passed=0
 for worker in 1 2; do
   if wait "${pids[$worker]}"; then
     passed=$((passed + 1))
-  elif ! grep -Eq 'aktif bordro|UniqueValidationError|Record has changed since last read|could not serialize' \
+  # Both workers derive the same period name, so the primary key may reject the loser first.
+  elif ! grep -Eq 'aktif bordro|UniqueValidationError|DuplicateEntryError|Record has changed since last read|could not serialize' \
     "$bench/logs/concurrent-$worker.log"; then
     cat "$bench/logs/concurrent-$worker.log"
     exit 1

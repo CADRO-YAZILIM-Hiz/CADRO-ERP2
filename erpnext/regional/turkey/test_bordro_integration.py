@@ -231,10 +231,10 @@ class TestBordroAccountingIntegration(IntegrationTestCase):
 	def test_active_legacy_reference_still_blocks_cancel_atomically(self):
 		bordro = self._make_bordro().submit()
 		bordro.reload()
-		self._make_legacy_journal(bordro, bordro.journal_entry)
 		other = frappe.copy_doc(frappe.get_doc("Journal Entry", bordro.journal_entry))
 		other.insert(ignore_permissions=True)
 		other.submit()
+		self._make_legacy_journal(bordro, bordro.journal_entry)
 		self._make_legacy_journal(bordro, other.name)
 		bordro.db_set("cancellation_reason", "Bağlı fiş kontrolü")
 		bordro.reload()
