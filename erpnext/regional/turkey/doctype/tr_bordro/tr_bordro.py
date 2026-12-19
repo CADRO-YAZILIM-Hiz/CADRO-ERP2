@@ -83,10 +83,30 @@ class TRBordro(Document):
 		if not self.personel or not self.donem:
 			frappe.throw(_("Bordro için personel ve dönem gereklidir."))
 		self.name = f"BORDRO-{self.personel}-{getdate(self.donem):%Y-%m}"
+		# Keep legacy links intact: creation-month names and cancelled records can occupy this key.
+		if frappe.db.exists("TR Bordro", self.name):
+			self.name = f"{self.name}-{frappe.generate_hash(length=10)}"
+
+	def _validate_monthly_payroll(self):
+		# Lock an existing row even when this is the first payroll for the month.
+		# The second locking read also sees concurrent commits under MariaDB REPEATABLE READ.
+		if not frappe.db.get_value("TR Personel", self.personel, "name", for_update=True):
+			frappe.throw(_("Personel kaydı bulunamadı."))
+		filters = {
+			"personel": self.personel,
+			"donem": ["between", [get_first_day(self.donem), get_last_day(self.donem)]],
+			"docstatus": ["!=", 2],
+		}
+		if not self.is_new():
+			filters["name"] = ["!=", self.name]
+		if frappe.db.get_value("TR Bordro", filters, "name", for_update=True):
+			frappe.throw(_("Bu personel için aynı dönemde aktif bordro mevcut."))
 
 	def validate(self):
 		if self.personel:
 			validate_bordro_personel_access(self.personel)
+			if self.donem:
+				self._validate_monthly_payroll()
 		if self.durum == "Taslak" and (self.brut_ucret or 0) == 0:
 			self._hesapla_bordro()
 		elif self.durum == "Taslak":

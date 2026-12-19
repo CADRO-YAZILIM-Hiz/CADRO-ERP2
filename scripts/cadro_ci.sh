@@ -51,9 +51,9 @@ cli --site "$site" install-app erpnext
 cli --site "$site" set-config allow_tests true --parse
 verify_args=()
 if [[ $SCENARIO == upgrade ]]; then
-  # Bench commits the synthetic marker before the upgrade in a separate process.
-  cli --site "$site" execute frappe.client.insert \
-    --args '[{"doctype":"ToDo","description":"CADRO CI synthetic upgrade marker v1"}]'
+  # Load the previous regional DocTypes before recording a legacy payroll and its link.
+  cli --site "$site" migrate
+  PYTHONPATH="$repo/scripts" cli --site "$site" execute cadro_ci_site.seed_upgrade
   mv "$bench/apps/erpnext" "$bench/previous"
   install_source HEAD
   verify_args=(--upgrade)

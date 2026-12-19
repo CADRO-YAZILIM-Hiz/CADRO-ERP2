@@ -22,8 +22,56 @@ EXPECTED = {
 }
 
 
-def marker_exists():
-	return frappe.db.exists("ToDo", {"description": MARKER})
+def seed_upgrade():
+	if frappe.local.site != "test_cadro.localhost":
+		raise RuntimeError("CI site required")
+	employee = frappe.get_doc(
+		{
+			"doctype": "TR Personel",
+			"ad_soyad": "CADRO CI Upgrade",
+			"sicil_no": "CIUPGRADE",
+			"tc_kimlik_no": "10000000078",
+			"ise_giris_tarihi": "2026-01-01",
+			"brut_ucret": 30000,
+			"calisma_durumu": "Calisiyor",
+		}
+	).insert()
+	legacy = frappe.get_doc(
+		{"doctype": "TR Bordro", "personel": employee.name, "donem": "2026-11-15", "durum": "Taslak"}
+	).insert(set_name=f"BORDRO-{employee.name}-2026-12")
+	frappe.get_doc(
+		{
+			"doctype": "ToDo",
+			"description": MARKER,
+			"reference_type": "TR Bordro",
+			"reference_name": legacy.name,
+		}
+	).insert()
+
+
+def verify_upgrade():
+	name = frappe.db.get_value(
+		"ToDo", {"description": MARKER, "reference_type": "TR Bordro"}, "reference_name"
+	)
+	if not name:
+		raise RuntimeError("Upgrade marker missing after migration")
+	legacy = frappe.get_doc("TR Bordro", name)
+	if name != f"BORDRO-{legacy.personel}-2026-12" or str(legacy.donem) != "2026-11-15":
+		raise RuntimeError("Legacy payroll link or period changed")
+	copy = frappe.copy_doc(legacy, ignore_no_copy=False)
+	copy.donem = "2026-11-30"
+	try:
+		copy.insert()
+	except frappe.ValidationError as exc:
+		if "aktif bordro" not in str(exc):
+			raise
+	else:
+		raise RuntimeError("Duplicate November payroll accepted")
+	december = frappe.copy_doc(legacy, ignore_no_copy=False)
+	december.donem = "2026-12-01"
+	december.insert()
+	if december.name == name or not frappe.db.exists("TR Bordro", name):
+		raise RuntimeError("Legacy payroll overwritten")
 
 
 def verify_doctype(doctype):
@@ -96,8 +144,8 @@ def main():
 	try:
 		frappe.connect()
 		try:
-			if args.upgrade and not marker_exists():
-				raise RuntimeError("Upgrade marker missing after migration")
+			if args.upgrade:
+				verify_upgrade()
 			for doctype in DOCTYPES:
 				verify_doctype(doctype)
 			verify_permissions()

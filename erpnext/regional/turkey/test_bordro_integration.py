@@ -90,16 +90,49 @@ class TestBordroAccountingIntegration(IntegrationTestCase):
 				}
 			).insert(ignore_permissions=True)
 
-	def _make_bordro(self):
+	def _make_bordro(self, period="2027-03-15", *, name=None):
 		return frappe.get_doc(
 			{
 				"doctype": "TR Bordro",
 				"personel": self.personel.name,
-				"donem": "2027-03-15",
+				"donem": period,
 				"durum": "Taslak",
 				"calisma_gunu": 30,
 			}
-		).insert(ignore_permissions=True)
+		).insert(ignore_permissions=True, set_name=name)
+
+	def test_legacy_name_does_not_control_monthly_uniqueness(self):
+		legacy_name = f"BORDRO-{self.personel.name}-2027-04"
+		march = self._make_bordro(name=legacy_name).submit()
+		march.reload()
+		self.assertEqual(march.name, legacy_name)
+		journal = march.journal_entry
+		count = frappe.db.count("Journal Entry", {"company": self.company})
+		with self.assertRaisesRegex(frappe.ValidationError, "aktif bordro"):
+			self._make_bordro("2027-03-31").submit()
+		self.assertEqual(frappe.db.count("Journal Entry", {"company": self.company}), count)
+		april = self._make_bordro("2027-04-01")
+		self.assertNotEqual(april.name, legacy_name)
+		april.donem = "2027-03-01"
+		with self.assertRaisesRegex(frappe.ValidationError, "aktif bordro"):
+			april.save()
+		april.reload()
+		april.submit()
+		april.reload()
+		march.reload()
+		self.assertEqual(march.journal_entry, journal)
+		self.assertEqual(frappe.db.get_value("Journal Entry", journal, "docstatus"), 1)
+		self.assertTrue(april.journal_entry)
+		self.assertNotEqual(april.journal_entry, journal)
+
+	def test_cancelled_payroll_can_be_replaced(self):
+		original = self._make_bordro().submit()
+		original.reload()
+		original.db_set("cancellation_reason", "Dönem düzeltmesi")
+		original.cancel()
+		replacement = self._make_bordro().submit()
+		self.assertNotEqual(original.name, replacement.name)
+		self.assertEqual(frappe.db.get_value("Journal Entry", original.journal_entry, "docstatus"), 2)
 
 	def test_bordro_calculates_and_has_no_duplicate_before_submit(self):
 		bordro = self._make_bordro()
