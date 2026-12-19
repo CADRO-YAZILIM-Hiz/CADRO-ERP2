@@ -17,7 +17,7 @@ from __future__ import annotations
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import cint, flt, formatdate, get_first_day, get_last_day
+from frappe.utils import cint, flt, formatdate, get_first_day, get_last_day, getdate
 
 # 2026 Yili Sabit Oranlar
 SGK_ISCI_ORANI = 0.14  # %14
@@ -78,6 +78,12 @@ def validate_bordro_personel_access(personel: str, has_read_permission: bool | N
 class TRBordro(Document):
 	"""Turk bordro hesaplama."""
 
+	def autoname(self):
+		# The naming series YYYY/MM tokens use today's date, not the payroll period.
+		if not self.personel or not self.donem:
+			frappe.throw(_("Bordro için personel ve dönem gereklidir."))
+		self.name = f"BORDRO-{self.personel}-{getdate(self.donem):%Y-%m}"
+
 	def validate(self):
 		if self.personel:
 			validate_bordro_personel_access(self.personel)
@@ -94,18 +100,20 @@ class TRBordro(Document):
 				_("Bordro onayı için Mali Müşavir veya System Manager rolü gereklidir."),
 				frappe.PermissionError,
 			)
+		self._olustur_muhasebe_kaydi()
 		self.db_set("approved_by", frappe.session.user)
 		self.db_set("approved_at", frappe.utils.now_datetime())
-		self._olustur_muhasebe_kaydi()
 
 	def on_cancel(self):
 		"""Bordro iptal edildiginde muhasebe kaydini iptal et."""
 		if not str(self.cancellation_reason or "").strip():
 			frappe.throw(_("Bordro iptali için iptal nedeni girilmelidir."))
-		if self._iptal_muhasebe_kaydi():
-			# Journal Entry'nin GL Entry satırları bordroya referans verir. Frappe'ın
-			# genel link kontrolü, bu kontrollü ve doğrulanmış reversal
-			# tamamlandıktan sonra aynı bağlantıları iptal engeli olarak görmemelidir.
+		# Yalnızca eski fişlerin GL satırları bordroya doğrudan referans verir.
+		self._iptal_muhasebe_kaydi()
+		if frappe.db.exists(
+			"Journal Entry Account",
+			{"parent": self.journal_entry, "reference_type": "TR Bordro", "reference_name": self.name},
+		):
 			self.flags.ignore_links = True
 
 	def _hesapla_bordro(self):
@@ -258,22 +266,21 @@ class TRBordro(Document):
 
 		# Personel adi + donem bilgisiyle yevmiye kaydi basligi
 		donem_ay = str(self.donem)[:7]  # 2026-11
-		je_title = f"Bordro: {personel.ad_soyad} - {donem_ay}"
+		je_title = f"TR Bordro: {self.name} - {personel.ad_soyad} - {donem_ay}"
 
-		# Yinelenen kayit kontrolu: ayni personel+donem icin daha once JE var mi?
-		existing = frappe.db.exists(
-			"Journal Entry Account",
-			{
-				"reference_type": "TR Bordro",
-				"reference_name": self.name,
-			},
+		# TR Bordro satır referansı olarak desteklenmez; eski fişleri de kontrol et.
+		existing = frappe.db.get_value("TR Bordro", self.name, "journal_entry", for_update=True)
+		existing = (
+			existing
+			or self.journal_entry
+			or frappe.db.get_value(
+				"Journal Entry Account",
+				{"reference_type": "TR Bordro", "reference_name": self.name},
+				"parent",
+			)
 		)
 		if existing:
-			frappe.throw(
-				frappe._("Bu bordro için zaten bir muhasebe kaydı var: {0}").format(
-					frappe.db.get_value("Journal Entry Account", existing, "parent")
-				)
-			)
+			frappe.throw(_("Bu bordro için zaten bir muhasebe kaydı var: {0}").format(existing))
 
 		# Muhasebe hesaplarini hesap planindan bul
 		acc = self._get_bordro_hesaplari(company)
@@ -298,8 +305,6 @@ class TRBordro(Document):
 				"debit_in_account_currency": donem_brutu,
 				"credit_in_account_currency": 0,
 				"user_remark": f"Brüt ücret - {personel.ad_soyad}",
-				"reference_type": "TR Bordro",
-				"reference_name": self.name,
 			}
 		)
 
@@ -310,8 +315,6 @@ class TRBordro(Document):
 				"debit_in_account_currency": sgk_isveren,
 				"credit_in_account_currency": 0,
 				"user_remark": f"SGK işveren payı (%20.5) - {personel.ad_soyad}",
-				"reference_type": "TR Bordro",
-				"reference_name": self.name,
 			}
 		)
 
@@ -322,8 +325,6 @@ class TRBordro(Document):
 				"debit_in_account_currency": issizlik_isveren,
 				"credit_in_account_currency": 0,
 				"user_remark": f"İşsizlik işveren payı (%2) - {personel.ad_soyad}",
-				"reference_type": "TR Bordro",
-				"reference_name": self.name,
 			}
 		)
 
@@ -335,8 +336,6 @@ class TRBordro(Document):
 				"debit_in_account_currency": 0,
 				"credit_in_account_currency": self.sgk_primi_toplam,
 				"user_remark": f"SGK primi (işçi {self.sgk_iscı_payi} + işveren {sgk_isveren})",
-				"reference_type": "TR Bordro",
-				"reference_name": self.name,
 			}
 		)
 
@@ -347,8 +346,6 @@ class TRBordro(Document):
 				"debit_in_account_currency": 0,
 				"credit_in_account_currency": self.issizlik_primi_toplam,
 				"user_remark": f"İşsizlik primi (işçi {self.issizlik_iscı_payi} + işveren {issizlik_isveren})",
-				"reference_type": "TR Bordro",
-				"reference_name": self.name,
 			}
 		)
 
@@ -359,8 +356,6 @@ class TRBordro(Document):
 				"debit_in_account_currency": 0,
 				"credit_in_account_currency": self.gelir_vergisi,
 				"user_remark": f"Gelir vergisi - {personel.ad_soyad}",
-				"reference_type": "TR Bordro",
-				"reference_name": self.name,
 			}
 		)
 
@@ -371,8 +366,6 @@ class TRBordro(Document):
 				"debit_in_account_currency": 0,
 				"credit_in_account_currency": self.damga_vergisi,
 				"user_remark": f"Damga vergisi (%0,759) - {personel.ad_soyad}",
-				"reference_type": "TR Bordro",
-				"reference_name": self.name,
 			}
 		)
 
@@ -383,8 +376,6 @@ class TRBordro(Document):
 				"debit_in_account_currency": 0,
 				"credit_in_account_currency": self.net_ucret,
 				"user_remark": f"Net ücret - {personel.ad_soyad}",
-				"reference_type": "TR Bordro",
-				"reference_name": self.name,
 			}
 		)
 
@@ -406,14 +397,10 @@ class TRBordro(Document):
 			)
 			frappe.throw(frappe._("Muhasebe kaydı oluşturulamadı: {0}").format(str(e)))
 
-	def _iptal_muhasebe_kaydi(self) -> bool:
-		"""Bordro iptal edildiginde ilgili Journal Entry'i iptal et.
-
-		Iptal hatalari yukari iletilir. Bagli kaydin iptal edildigi dogrulanirsa
-		True dondurur; bagli kayit yoksa False dondurur.
-		"""
+	def _iptal_muhasebe_kaydi(self) -> None:
+		"""Bağlı fişin iptali doğrulanamazsa bordro iptalini durdur."""
 		if not self.journal_entry:
-			return False
+			frappe.throw(_("Muhasebe fişi bağlantısı eksik; bordro iptal edilemez."))
 		je = frappe.get_doc("Journal Entry", self.journal_entry)
 		if je.docstatus == 1:
 			je.cancel()
@@ -423,7 +410,6 @@ class TRBordro(Document):
 					je.name
 				)
 			)
-		return True
 
 	def _get_company(self) -> str:
 		"""Sirket adini personelden veya varsayilan olarak al."""

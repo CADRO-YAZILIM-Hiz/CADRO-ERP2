@@ -106,6 +106,25 @@ class TestBordroAccountingIntegration(IntegrationTestCase):
 		self.assertGreater(bordro.net_ucret, 0)
 		self.assertFalse(bordro.journal_entry)
 
+	def test_copied_payroll_posts_its_own_journal(self):
+		original = self._make_bordro()
+		original.submit()
+		original.reload()
+		self.assertEqual(original.name, f"BORDRO-{original.personel}-2027-03")
+		self.assertTrue(original.journal_entry)
+		duplicate = frappe.copy_doc(original, ignore_no_copy=False)
+		self.assertFalse(duplicate.journal_entry)
+		self.assertFalse(duplicate.approved_by)
+		self.assertFalse(duplicate.approved_at)
+		duplicate.donem = "2027-04-15"
+		duplicate.insert()
+		self.assertEqual(duplicate.name, f"BORDRO-{original.personel}-2027-04")
+		duplicate.submit()
+		duplicate.reload()
+		self.assertTrue(duplicate.journal_entry)
+		self.assertNotEqual(duplicate.journal_entry, original.journal_entry)
+		self.assertEqual(frappe.db.get_value("Journal Entry", original.journal_entry, "docstatus"), 1)
+
 	def test_bordro_rejects_personel_without_read_permission(self):
 		from erpnext.regional.turkey.doctype.tr_bordro.tr_bordro import validate_bordro_personel_access
 
@@ -152,22 +171,38 @@ class TestBordroAccountingIntegration(IntegrationTestCase):
 		self.assertTrue(bordro.journal_entry)
 		self.assertEqual(bordro.approved_by, frappe.session.user)
 		self.assertIsNotNone(bordro.approved_at)
+		approved_at = bordro.approved_at
 		journal_entry_name = bordro.journal_entry
-		self.assertEqual(frappe.db.get_value("Journal Entry", journal_entry_name, "docstatus"), 1)
-		self.assertEqual(
-			frappe.db.count(
-				"Journal Entry Account",
-				{"reference_type": "TR Bordro", "reference_name": bordro.name},
-			),
-			8,
-		)
+		je = frappe.get_doc("Journal Entry", journal_entry_name)
+		self.assertEqual(je.docstatus, 1)
+		self.assertIn(f"TR Bordro: {bordro.name}", je.user_remark)
+		self.assertEqual(len(je.accounts), 8)
+		self.assertEqual(je.total_debit, bordro.isveren_maliyeti)
+		self.assertEqual(je.total_debit, je.total_credit)
+		for row in je.accounts:
+			self.assertFalse(row.reference_type)
+			self.assertFalse(row.reference_name)
 
+		bordro.journal_entry = None  # A stale document must not bypass the persisted link.
 		with self.assertRaises(frappe.ValidationError):
 			bordro.run_method("on_submit")
+		bordro.cancellation_reason = "Eksik fiş bağlantısı"
+		with self.assertRaises(frappe.ValidationError):
+			bordro.on_cancel()
+		self.assertEqual(frappe.db.get_value("Journal Entry", journal_entry_name, "docstatus"), 1)
 
 		bordro.reload()
+		self.assertEqual(bordro.approved_at, approved_at)
+		self.assertEqual(bordro.journal_entry, journal_entry_name)
+		self.assertEqual(
+			frappe.db.count("Journal Entry", {"company": self.company, "user_remark": je.user_remark}), 1
+		)
 		bordro.db_set("cancellation_reason", "Faz 9 reversal testi")
 		bordro.cancel()
+		self.assertFalse(bordro.flags.ignore_links)
+		bordro.reload()
+		self.assertEqual(bordro.docstatus, 2)
+		self.assertEqual(bordro.journal_entry, journal_entry_name)
 		self.assertEqual(frappe.db.get_value("Journal Entry", journal_entry_name, "docstatus"), 2)
 
 	def test_second_approval_requires_different_system_manager(self):
