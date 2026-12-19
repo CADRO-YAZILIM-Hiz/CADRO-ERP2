@@ -106,6 +106,23 @@ class TestBordroAccountingIntegration(IntegrationTestCase):
 		self.assertGreater(bordro.net_ucret, 0)
 		self.assertFalse(bordro.journal_entry)
 
+	def test_copied_payroll_posts_its_own_journal(self):
+		original = self._make_bordro()
+		original.submit()
+		original.reload()
+		self.assertTrue(original.journal_entry)
+		duplicate = frappe.copy_doc(original, ignore_no_copy=False)
+		self.assertFalse(duplicate.journal_entry)
+		self.assertFalse(duplicate.approved_by)
+		self.assertFalse(duplicate.approved_at)
+		duplicate.donem = "2027-04-15"
+		duplicate.insert()
+		duplicate.submit()
+		duplicate.reload()
+		self.assertTrue(duplicate.journal_entry)
+		self.assertNotEqual(duplicate.journal_entry, original.journal_entry)
+		self.assertEqual(frappe.db.get_value("Journal Entry", original.journal_entry, "docstatus"), 1)
+
 	def test_bordro_rejects_personel_without_read_permission(self):
 		from erpnext.regional.turkey.doctype.tr_bordro.tr_bordro import validate_bordro_personel_access
 
