@@ -264,6 +264,22 @@ class TestBordroAccountingIntegration(IntegrationTestCase):
 		self.assertEqual(frappe.db.get_value("TR Bordro", bordro.name, "docstatus"), 1)
 		self.assertEqual(frappe.db.get_value("Journal Entry", bordro.journal_entry, "docstatus"), 1)
 
+	def test_other_payrolls_ledger_rows_do_not_block_legacy_cancel(self):
+		bordro = self._make_bordro().submit()
+		bordro.reload()
+		april = self._make_bordro("2027-04-15").submit()
+		april.reload()
+		frappe.db.set_value(
+			"GL Entry",
+			{"voucher_no": april.journal_entry},
+			{"voucher_type": "TR Bordro", "voucher_no": april.name},
+		)
+		self._make_legacy_journal(bordro, bordro.journal_entry)
+		bordro.db_set("cancellation_reason", "İlgisiz defter kontrolü")
+		bordro.reload()
+		bordro.cancel()
+		self.assertEqual(frappe.db.get_value("TR Bordro", bordro.name, "docstatus"), 2)
+
 	def test_discarded_draft_releases_period(self):
 		draft = self._make_bordro()
 		draft.discard()
