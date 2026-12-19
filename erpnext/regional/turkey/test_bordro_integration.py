@@ -264,6 +264,31 @@ class TestBordroAccountingIntegration(IntegrationTestCase):
 		self.assertEqual(frappe.db.get_value("TR Bordro", bordro.name, "docstatus"), 1)
 		self.assertEqual(frappe.db.get_value("Journal Entry", bordro.journal_entry, "docstatus"), 1)
 
+	def test_same_numbered_other_voucher_type_blocks_legacy_cancel(self):
+		bordro = self._make_bordro().submit()
+		bordro.reload()
+		other = frappe.copy_doc(frappe.get_doc("Journal Entry", bordro.journal_entry))
+		other.insert(ignore_permissions=True)
+		other.submit()
+		self._make_legacy_journal(bordro, bordro.journal_entry)
+		frappe.db.set_value(
+			"GL Entry",
+			{"voucher_no": other.name},
+			{
+				"voucher_type": "Payment Entry",
+				"voucher_no": bordro.journal_entry,
+				"against_voucher_type": "TR Bordro",
+				"against_voucher": bordro.name,
+			},
+		)
+		bordro.db_set("cancellation_reason", "Belge türü kontrolü")
+		bordro.reload()
+		frappe.db.savepoint("voucher_type_blocked_cancel")
+		with self.assertRaisesRegex(frappe.LinkExistsError, bordro.journal_entry):
+			bordro.cancel()
+		frappe.db.rollback(save_point="voucher_type_blocked_cancel")
+		self.assertEqual(frappe.db.get_value("TR Bordro", bordro.name, "docstatus"), 1)
+
 	def test_other_payrolls_ledger_rows_do_not_block_legacy_cancel(self):
 		bordro = self._make_bordro().submit()
 		bordro.reload()

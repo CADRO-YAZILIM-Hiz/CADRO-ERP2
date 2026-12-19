@@ -162,10 +162,19 @@ class TRBordro(Document):
 			("Payment Ledger Entry", "against_voucher_type", "against_voucher_no", "delinked"),
 		)
 		for doctype, type_field, name_field, inactive_field in ledger_links:
-			filters = {type_field: self.doctype, name_field: self.name, inactive_field: 0}
-			if name_field != "voucher_no":
-				filters["voucher_no"] = ["!=", self.journal_entry]
-			voucher = frappe.db.get_value(doctype, filters, "voucher_no")
+			rows = frappe.get_all(
+				doctype,
+				filters={type_field: self.doctype, name_field: self.name, inactive_field: 0},
+				fields=["voucher_type", "voucher_no"],
+			)
+			voucher = next(
+				(
+					row.voucher_no
+					for row in rows
+					if (row.voucher_type, row.voucher_no) != ("Journal Entry", self.journal_entry)
+				),
+				None,
+			)
 			if voucher:
 				frappe.throw(
 					_(
