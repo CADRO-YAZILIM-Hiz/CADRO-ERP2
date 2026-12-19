@@ -113,10 +113,10 @@ class TRBordro(Document):
 			validate_bordro_personel_access(self.personel)
 			if self.donem:
 				self._validate_monthly_payroll()
-		if self.durum == "Taslak" and (self.brut_ucret or 0) == 0:
-			self._hesapla_bordro()
-		elif self.durum == "Taslak":
-			# brut_ucret zaten set edilmis, diger alanlari hesapla
+		if self.is_new() and self.docstatus == 0:
+			self.durum = "Taslak"
+		# A copied or manually supplied status must not bypass calculation before posting.
+		if self.docstatus in (0, 1):
 			self._hesapla_bordro()
 
 	def on_submit(self):

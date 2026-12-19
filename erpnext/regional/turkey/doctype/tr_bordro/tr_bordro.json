@@ -63,6 +63,7 @@
    "fieldtype": "Select",
    "in_list_view": 1,
    "label": "Durum",
+  "no_copy": 1,
    "options": "Taslak\nOnaylandı\nÖdendi\nİptal"
   },
   {
@@ -85,7 +86,8 @@
   {
    "fieldname": "odeme_tarihi",
    "fieldtype": "Date",
-   "label": "Ödeme Tarihi"
+  "label": "Ödeme Tarihi",
+  "no_copy": 1
   },
   {
    "fieldname": "section_break_bordro",

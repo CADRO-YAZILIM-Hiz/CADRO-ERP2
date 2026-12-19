@@ -161,23 +161,36 @@ class TestBordroAccountingIntegration(IntegrationTestCase):
 		self.assertGreater(bordro.net_ucret, 0)
 		self.assertFalse(bordro.journal_entry)
 
-	def test_copied_payroll_posts_its_own_journal(self):
+	@patch("erpnext.regional.turkey.doctype.tr_izin.tr_izin.today", return_value="2027-03-01")
+	def test_copied_payroll_posts_its_own_journal(self, _today):
+		self._insert_march_leave()
 		original = self._make_bordro()
+		original.odeme_tarihi = "2027-03-31"
 		original.submit()
+		original.db_set("durum", "Ödendi")
 		original.reload()
+		self.assertEqual(original.calisma_gunu, 27)
 		self.assertEqual(original.name, f"BORDRO-{original.personel}-2027-03")
 		self.assertTrue(original.journal_entry)
 		duplicate = frappe.copy_doc(original, ignore_no_copy=False)
 		self.assertFalse(duplicate.journal_entry)
 		self.assertFalse(duplicate.approved_by)
 		self.assertFalse(duplicate.approved_at)
+		self.assertFalse(duplicate.odeme_tarihi)
 		duplicate.donem = "2027-04-15"
 		duplicate.insert()
+		self.assertEqual(duplicate.durum, "Taslak")
+		self.assertEqual(duplicate.calisma_gunu, 30)
+		self.assertEqual(duplicate.ucretsiz_izin_gunu, 0)
+		self.assertEqual(duplicate.sgk_matrah, 30000)
 		self.assertEqual(duplicate.name, f"BORDRO-{original.personel}-2027-04")
 		duplicate.submit()
 		duplicate.reload()
 		self.assertTrue(duplicate.journal_entry)
 		self.assertNotEqual(duplicate.journal_entry, original.journal_entry)
+		journal = frappe.get_doc("Journal Entry", duplicate.journal_entry)
+		self.assertEqual(str(journal.posting_date), "2027-04-15")
+		self.assertEqual(journal.total_debit, duplicate.isveren_maliyeti)
 		self.assertEqual(frappe.db.get_value("Journal Entry", original.journal_entry, "docstatus"), 1)
 
 	def test_bordro_rejects_personel_without_read_permission(self):
@@ -186,8 +199,7 @@ class TestBordroAccountingIntegration(IntegrationTestCase):
 		with self.assertRaises(frappe.PermissionError):
 			validate_bordro_personel_access(self.personel.name, False)
 
-	@patch("erpnext.regional.turkey.doctype.tr_izin.tr_izin.today", return_value="2027-03-01")
-	def test_approved_unpaid_leave_reduces_payroll_days(self, _today):
+	def _insert_march_leave(self):
 		frappe.get_doc(
 			{
 				"doctype": "TR Izin",
@@ -198,6 +210,10 @@ class TestBordroAccountingIntegration(IntegrationTestCase):
 				"bitis_tarihi": "2027-03-12",
 			}
 		).insert(ignore_permissions=True)
+
+	@patch("erpnext.regional.turkey.doctype.tr_izin.tr_izin.today", return_value="2027-03-01")
+	def test_approved_unpaid_leave_reduces_payroll_days(self, _today):
+		self._insert_march_leave()
 		bordro = self._make_bordro()
 		self.assertEqual(bordro.calisma_gunu, 27)
 		self.assertEqual(bordro.ucretsiz_izin_gunu, 3)
