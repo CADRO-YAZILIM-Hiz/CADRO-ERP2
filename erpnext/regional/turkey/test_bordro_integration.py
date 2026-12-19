@@ -205,12 +205,13 @@ class TestBordroAccountingIntegration(IntegrationTestCase):
 			frappe.db.rollback(save_point="duplicate_payroll")
 		self.assertEqual(frappe.db.count("TR Bordro", {"personel": self.personel.name}), 1)
 
-	def _make_legacy_journal(self, bordro, journal_entry):
-		frappe.db.set_value(
-			"Journal Entry Account",
-			{"parent": journal_entry},
-			{"reference_type": "TR Bordro", "reference_name": bordro.name},
-		)
+	def _make_legacy_journal(self, bordro, journal_entry, *, accounts=True):
+		if accounts:
+			frappe.db.set_value(
+				"Journal Entry Account",
+				{"parent": journal_entry},
+				{"reference_type": "TR Bordro", "reference_name": bordro.name},
+			)
 		frappe.db.set_value(
 			"GL Entry",
 			{"voucher_no": journal_entry},
@@ -245,6 +246,31 @@ class TestBordroAccountingIntegration(IntegrationTestCase):
 		self.assertEqual(frappe.db.get_value("TR Bordro", bordro.name, "docstatus"), 1)
 		self.assertEqual(frappe.db.get_value("Journal Entry", bordro.journal_entry, "docstatus"), 1)
 		self.assertEqual(frappe.db.get_value("Journal Entry", other.name, "docstatus"), 1)
+
+	def test_other_vouchers_ledger_reference_blocks_legacy_cancel(self):
+		bordro = self._make_bordro().submit()
+		bordro.reload()
+		other = frappe.copy_doc(frappe.get_doc("Journal Entry", bordro.journal_entry))
+		other.insert(ignore_permissions=True)
+		other.submit()
+		self._make_legacy_journal(bordro, bordro.journal_entry)
+		self._make_legacy_journal(bordro, other.name, accounts=False)
+		bordro.db_set("cancellation_reason", "Defter bağlantı kontrolü")
+		bordro.reload()
+		frappe.db.savepoint("ledger_blocked_cancel")
+		with self.assertRaisesRegex(frappe.LinkExistsError, other.name):
+			bordro.cancel()
+		frappe.db.rollback(save_point="ledger_blocked_cancel")
+		self.assertEqual(frappe.db.get_value("TR Bordro", bordro.name, "docstatus"), 1)
+		self.assertEqual(frappe.db.get_value("Journal Entry", bordro.journal_entry, "docstatus"), 1)
+
+	def test_discarded_draft_releases_period(self):
+		draft = self._make_bordro()
+		draft.discard()
+		self.assertEqual(frappe.db.get_value("TR Bordro", draft.name, "docstatus"), 2)
+		self.assertIsNone(frappe.db.get_value("TR Bordro", draft.name, "aktif_donem_anahtari"))
+		replacement = self._make_bordro()
+		self.assertEqual(replacement.aktif_donem_anahtari, f"{self.personel.name}|2027-03")
 
 	def test_bordro_rejects_personel_without_read_permission(self):
 		from erpnext.regional.turkey.doctype.tr_bordro.tr_bordro import validate_bordro_personel_access

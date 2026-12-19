@@ -116,6 +116,9 @@ class TRBordro(Document):
 	def before_cancel(self):
 		self.aktif_donem_anahtari = None
 
+	def before_discard(self):
+		self.db_set("aktif_donem_anahtari", None, update_modified=False)
+
 	def validate(self):
 		if self.personel:
 			validate_bordro_personel_access(self.personel)
@@ -148,7 +151,34 @@ class TRBordro(Document):
 			{"parent": self.journal_entry, "reference_type": "TR Bordro", "reference_name": self.name},
 		):
 			# Legacy journals left ledger rows that stay docstatus 1 after reversal; other links still block.
+			self._validate_only_own_ledger_links()
 			self.ignore_linked_doctypes = ("GL Entry", "Payment Ledger Entry")
+
+	def _validate_only_own_ledger_links(self):
+		ledger_links = (
+			("GL Entry", "voucher_type", "voucher_no", "is_cancelled"),
+			("GL Entry", "against_voucher_type", "against_voucher", "is_cancelled"),
+			("Payment Ledger Entry", "voucher_type", "voucher_no", "delinked"),
+			("Payment Ledger Entry", "against_voucher_type", "against_voucher_no", "delinked"),
+		)
+		for doctype, type_field, name_field, inactive_field in ledger_links:
+			voucher = frappe.db.get_value(
+				doctype,
+				{
+					type_field: self.doctype,
+					name_field: self.name,
+					"voucher_no": ["!=", self.journal_entry],
+					inactive_field: 0,
+				},
+				"voucher_no",
+			)
+			if voucher:
+				frappe.throw(
+					_(
+						"Bordro, başka bir muhasebe kaydının ({0}) defter satırlarına bağlı; iptal edilemez."
+					).format(voucher),
+					frappe.LinkExistsError,
+				)
 
 	def _hesapla_bordro(self):
 		"""Brut ucretten net ucrete tum kesintileri hesapla."""
