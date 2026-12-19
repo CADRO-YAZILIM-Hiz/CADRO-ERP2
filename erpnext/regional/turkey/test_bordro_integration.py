@@ -110,6 +110,7 @@ class TestBordroAccountingIntegration(IntegrationTestCase):
 		original = self._make_bordro()
 		original.submit()
 		original.reload()
+		self.assertEqual(original.name, f"BORDRO-{original.personel}-2027-03")
 		self.assertTrue(original.journal_entry)
 		duplicate = frappe.copy_doc(original, ignore_no_copy=False)
 		self.assertFalse(duplicate.journal_entry)
@@ -117,6 +118,7 @@ class TestBordroAccountingIntegration(IntegrationTestCase):
 		self.assertFalse(duplicate.approved_at)
 		duplicate.donem = "2027-04-15"
 		duplicate.insert()
+		self.assertEqual(duplicate.name, f"BORDRO-{original.personel}-2027-04")
 		duplicate.submit()
 		duplicate.reload()
 		self.assertTrue(duplicate.journal_entry)

@@ -1,7 +1,6 @@
 {
  "actions": [],
  "allow_import": 1,
- "autoname": "format:BORDRO-{personel}-{YYYY}-{MM}",
  "creation": "2026-11-29 00:00:00.000000",
  "description": "Türk bordro (maaş) hesaplaması. Brüt ücretten SGK, işsizlik, gelir vergisi, damga vergisi kesintilerini hesaplar.",
  "doctype": "DocType",

@@ -17,7 +17,7 @@ from __future__ import annotations
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import cint, flt, formatdate, get_first_day, get_last_day
+from frappe.utils import cint, flt, formatdate, get_first_day, get_last_day, getdate
 
 # 2026 Yili Sabit Oranlar
 SGK_ISCI_ORANI = 0.14  # %14
@@ -77,6 +77,12 @@ def validate_bordro_personel_access(personel: str, has_read_permission: bool | N
 
 class TRBordro(Document):
 	"""Turk bordro hesaplama."""
+
+	def autoname(self):
+		# The naming series YYYY/MM tokens use today's date, not the payroll period.
+		if not self.personel or not self.donem:
+			frappe.throw(_("Bordro için personel ve dönem gereklidir."))
+		self.name = f"BORDRO-{self.personel}-{getdate(self.donem):%Y-%m}"
 
 	def validate(self):
 		if self.personel:
