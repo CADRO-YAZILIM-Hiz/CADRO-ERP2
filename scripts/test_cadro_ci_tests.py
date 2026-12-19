@@ -1,12 +1,11 @@
 """Exercise the CI gate without Bench, Frappe or a database."""
 
 import io
-import os
 import sys
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from types import ModuleType
-from unittest.mock import Mock, mock_open, patch
+from unittest.mock import Mock, patch
 
 
 class TestCadroCI(unittest.TestCase):
@@ -18,23 +17,22 @@ class TestCadroCI(unittest.TestCase):
 
 		self.ci = ci
 		self.frappe = Mock()
+		self.frappe.in_test = False
 		self.frappe.flags.in_test = False
 		coverage = Mock()
 		coverage.Coverage.return_value.report.return_value = 73.25
 		self.modules = {"frappe": self.frappe, "coverage": coverage}
 
 	def run_gate(self, *names):
-		output = mock_open()
+		output = io.StringIO()
 		with (
 			patch.dict(sys.modules, self.modules),
-			patch.dict(os.environ, GITHUB_STEP_SUMMARY="summary.md"),
 			patch.object(self.ci, "MODULES", names),
-			patch("builtins.open", output),
 			redirect_stderr(io.StringIO()),
-			redirect_stdout(io.StringIO()),
+			redirect_stdout(output),
 		):
 			status = self.ci.main("test_cadro.localhost")
-		self.summary = "".join(call.args[0] for call in output().write.call_args_list)
+		self.summary = output.getvalue()
 		return status
 
 	def add_case(self, name, method):
@@ -43,7 +41,11 @@ class TestCadroCI(unittest.TestCase):
 		self.modules[name] = module
 
 	def test_passing(self):
-		self.add_case("passing", lambda case: case.assertTrue(self.frappe.flags.in_test))
+		def check_test_mode(case):
+			case.assertTrue(self.frappe.flags.in_test)
+			case.assertTrue(self.frappe.in_test)
+
+		self.add_case("passing", check_test_mode)
 		self.assertEqual(self.run_gate("passing"), 0)
 		self.assertIn("Tests: 1", self.summary)
 		self.assertIn("73.25%", self.summary)

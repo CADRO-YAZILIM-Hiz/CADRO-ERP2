@@ -7,9 +7,10 @@ Verifies doctypes exist, their relationships, and validation rules.
 
 from __future__ import annotations
 
+from unittest.mock import patch
+
 import frappe
 from frappe.tests import IntegrationTestCase
-from frappe.utils import add_days, getdate, today
 
 
 class TestPersonelDoctype(IntegrationTestCase):
@@ -146,6 +147,7 @@ class TestIzinDoctype(IntegrationTestCase):
 		self.assertEqual(personel_field.options, "TR Personel")
 
 
+@patch("erpnext.regional.turkey.doctype.tr_izin.tr_izin.today", new=lambda: "2026-12-15")
 class TestIzinValidation(IntegrationTestCase):
 	"""TR Izin validation rules — requires a real Personel record."""
 
@@ -190,9 +192,8 @@ class TestIzinValidation(IntegrationTestCase):
 		doc = frappe.new_doc("TR Izin")
 		doc.personel = self.personel
 		doc.izin_tipi = "Yillik Izin"
-		future = str(add_days(today(), 30))
-		doc.baslangic_tarihi = future
-		doc.bitis_tarihi = str(add_days(getdate(future), 4))
+		doc.baslangic_tarihi = "2027-01-14"
+		doc.bitis_tarihi = "2027-01-18"
 		# read_only alan olmadigi icin validate oncesi set edilmeli
 		doc.izin_gun_sayisi = 5  # 5 gunluk izin
 		doc.flags.ignore_mandatory = True
@@ -268,12 +269,16 @@ class TestIzinValidation(IntegrationTestCase):
 				"izin_tipi": "Mazeret Izni",
 				"durum": "Onaylandı",
 				"baslangic_tarihi": "2026-12-30",
-				"bitis_tarihi": "2027-01-02",
+				"bitis_tarihi": "2027-01-03",
 			}
 		).insert(ignore_permissions=True)
 		try:
 			summary = get_personel_izin_ozeti(self.personel)
 			other = {item["tip"]: item["gun"] for item in summary["diger_izinler"]}
 			self.assertEqual(other.get("Mazeret Izni"), 2)
+			with patch("erpnext.regional.turkey.doctype.tr_izin.tr_izin.today", return_value="2027-01-01"):
+				summary = get_personel_izin_ozeti(self.personel)
+				other = {item["tip"]: item["gun"] for item in summary["diger_izinler"]}
+				self.assertEqual(other.get("Mazeret Izni"), 3)
 		finally:
 			izin.delete(ignore_permissions=True)

@@ -1,9 +1,10 @@
 """From bench/sites: ../env/bin/python /absolute/path/cadro_ci_tests.py test_cadro.localhost"""
 
 import argparse
-import os
+import sys
 import traceback
 import unittest
+from contextlib import redirect_stdout
 from importlib import import_module
 
 PACKAGE = "erpnext.regional.turkey"
@@ -63,13 +64,15 @@ def main(site):
 			frappe.init(site=site)
 			try:
 				frappe.connect()
+				frappe.in_test = True
 				frappe.flags.in_test = True
-				run_modules(results, problems)
+				with redirect_stdout(sys.stderr):
+					run_modules(results, problems)
 			finally:
 				frappe.destroy()
 		finally:
 			cov.stop()
-		coverage_text = f"{cov.report():.2f}%"
+		coverage_text = f"{cov.report(file=sys.stderr):.2f}%"
 	except Exception as exc:
 		traceback.print_exc()
 		problems.append(f"CI runner: {type(exc).__name__}")
@@ -85,9 +88,6 @@ def main(site):
 		f"Coverage (`{PACKAGE}`): {coverage_text}\n\n"
 	) + "".join(f"- {problem}\n" for problem in problems)
 	print(summary)
-	if path := os.environ.get("GITHUB_STEP_SUMMARY"):
-		with open(path, "a", encoding="utf-8") as stream:
-			stream.write(summary)
 	return int(failed)
 
 

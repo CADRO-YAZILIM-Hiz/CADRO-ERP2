@@ -51,7 +51,9 @@ cli --site "$site" install-app erpnext
 cli --site "$site" set-config allow_tests true --parse
 verify_args=()
 if [[ $SCENARIO == upgrade ]]; then
-  "$py" "$repo/scripts/cadro_ci_site.py" "$site" seed
+  # Bench commits the synthetic marker before the upgrade in a separate process.
+  cli --site "$site" execute frappe.client.insert \
+    --args '[{"doctype":"ToDo","description":"CADRO CI synthetic upgrade marker v1"}]'
   mv "$bench/apps/erpnext" "$bench/previous"
   install_source HEAD
   verify_args=(--upgrade)
@@ -61,4 +63,4 @@ for pass in 1 2; do
   "$py" "$repo/scripts/cadro_ci_site.py" "$site" verify "${verify_args[@]}"
   echo "Migration $pass: metadata, columns and 27 permission checks passed ($DB / $SCENARIO)." >> "$GITHUB_STEP_SUMMARY"
 done
-"$py" "$repo/scripts/cadro_ci_tests.py" "$site"
+"$py" "$repo/scripts/cadro_ci_tests.py" "$site" | tee -a "$GITHUB_STEP_SUMMARY"

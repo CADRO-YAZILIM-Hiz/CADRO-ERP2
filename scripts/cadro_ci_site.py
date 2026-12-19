@@ -1,4 +1,4 @@
-"""Run from bench/sites with bench Python: SITE seed | SITE verify [--upgrade]."""
+"""Run from bench/sites with bench Python: SITE verify [--upgrade]."""
 
 import argparse
 import json
@@ -24,12 +24,6 @@ EXPECTED = {
 
 def marker_exists():
 	return frappe.db.exists("ToDo", {"description": MARKER})
-
-
-def seed():
-	if not marker_exists():
-		frappe.get_doc({"doctype": "ToDo", "description": MARKER}).insert()
-		frappe.db.commit()
 
 
 def verify_doctype(doctype):
@@ -82,22 +76,19 @@ def verify_permissions():
 		if user.name != email or EXPECTED.keys() & set(frappe.get_roles(email)) != {role}:
 			raise RuntimeError(f"Unexpected test user or role assignment for {role}")
 
-		original = frappe.session.user
-		try:
-			frappe.set_user(email)
-			for doctype in DOCTYPES:
-				actual = tuple(int(bool(frappe.has_permission(doctype, key, user=email))) for key in RIGHTS)
-				if actual != expected:
-					raise RuntimeError(f"{doctype} / {role}: {RIGHTS} = {actual}, expected {expected}")
-		finally:
-			frappe.set_user(original)
+		for doctype in DOCTYPES:
+			for key, allowed in zip(RIGHTS, expected, strict=True):
+				if frappe.has_permission(doctype, key, user=email):
+					if not allowed:
+						raise RuntimeError(f"{doctype} / {role}: unexpected {key} permission")
+				elif allowed:
+					raise RuntimeError(f"{doctype} / {role}: missing {key} permission")
 
 
 def main():
 	parser = argparse.ArgumentParser(description=__doc__)
 	parser.add_argument("site", choices=["test_cadro.localhost"])
 	commands = parser.add_subparsers(dest="command", required=True)
-	commands.add_parser("seed")
 	commands.add_parser("verify").add_argument("--upgrade", action="store_true")
 	args = parser.parse_args()
 
@@ -105,16 +96,13 @@ def main():
 	try:
 		frappe.connect()
 		try:
-			if args.command == "seed":
-				seed()
-			else:
-				if args.upgrade and not marker_exists():
-					raise RuntimeError("Upgrade marker missing after migration")
-				for doctype in DOCTYPES:
-					verify_doctype(doctype)
-				verify_permissions()
+			if args.upgrade and not marker_exists():
+				raise RuntimeError("Upgrade marker missing after migration")
+			for doctype in DOCTYPES:
+				verify_doctype(doctype)
+			verify_permissions()
 		finally:
-			# Only seed commits. Never persist synthetic users, even on a failed check.
+			# Never persist synthetic users, even on a failed check.
 			frappe.db.rollback()
 	finally:
 		frappe.destroy()
