@@ -87,11 +87,17 @@ class TRBordro(Document):
 		if frappe.db.exists("TR Bordro", self.name):
 			self.name = f"{self.name}-{frappe.generate_hash(length=10)}"
 
+	def check_if_latest(self):
+		# Frappe locks existing payrolls in super(). Always lock the employee first,
+		# including inserts where there is no payroll row to lock yet.
+		if self.personel:
+			validate_bordro_personel_access(self.personel)
+			if not frappe.db.get_value("TR Personel", self.personel, "name", for_update=True):
+				frappe.throw(_("Personel kaydı bulunamadı."))
+		return super().check_if_latest()
+
 	def _validate_monthly_payroll(self):
-		# Lock an existing row even when this is the first payroll for the month.
-		# The second locking read also sees concurrent commits under MariaDB REPEATABLE READ.
-		if not frappe.db.get_value("TR Personel", self.personel, "name", for_update=True):
-			frappe.throw(_("Personel kaydı bulunamadı."))
+		# A locking read sees concurrent commits under MariaDB REPEATABLE READ.
 		filters = {
 			"personel": self.personel,
 			"donem": ["between", [get_first_day(self.donem), get_last_day(self.donem)]],

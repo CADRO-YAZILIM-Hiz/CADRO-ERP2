@@ -53,7 +53,9 @@ verify_args=()
 if [[ $SCENARIO == upgrade ]]; then
   # Load the previous regional DocTypes before recording a legacy payroll and its link.
   cli --site "$site" migrate
-  PYTHONPATH="$repo/scripts" cli --site "$site" execute cadro_ci_site.seed_upgrade
+  # Bench resolves commands under installed apps. Only the disposable previous tree gets the helper.
+  cp "$repo/scripts/cadro_ci_site.py" "$bench/apps/erpnext/erpnext/cadro_ci_site.py"
+  cli --site "$site" execute erpnext.cadro_ci_site.seed_upgrade
   mv "$bench/apps/erpnext" "$bench/previous"
   install_source HEAD
   verify_args=(--upgrade)

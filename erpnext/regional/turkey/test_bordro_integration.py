@@ -5,6 +5,7 @@ from __future__ import annotations
 from unittest.mock import patch
 
 import frappe
+from frappe.model.document import Document
 from frappe.tests import IntegrationTestCase
 
 from erpnext.accounts.utils import get_fiscal_years
@@ -100,6 +101,27 @@ class TestBordroAccountingIntegration(IntegrationTestCase):
 				"calisma_gunu": 30,
 			}
 		).insert(ignore_permissions=True, set_name=name)
+
+	def test_employee_lock_precedes_payroll_lock(self):
+		original = Document.check_if_latest
+		checks = []
+
+		def check(doc):
+			if doc.doctype == "TR Bordro":
+				lookup.assert_any_call("TR Personel", self.personel.name, "name", for_update=True)
+				checks.append(doc.name)
+			return original(doc)
+
+		with (
+			patch.object(frappe.db, "get_value", wraps=frappe.db.get_value) as lookup,
+			patch.object(Document, "check_if_latest", check),
+		):
+			payroll = self._make_bordro()
+			lookup.reset_mock()
+			payroll.save()
+			lookup.reset_mock()
+			payroll.submit()
+		self.assertEqual(len(checks), 3)
 
 	def test_legacy_name_does_not_control_monthly_uniqueness(self):
 		legacy_name = f"BORDRO-{self.personel.name}-2027-04"
