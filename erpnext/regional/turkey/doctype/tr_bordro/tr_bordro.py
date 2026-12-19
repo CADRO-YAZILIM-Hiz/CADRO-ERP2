@@ -108,6 +108,14 @@ class TRBordro(Document):
 		if frappe.db.get_value("TR Bordro", filters, "name", for_update=True):
 			frappe.throw(_("Bu personel için aynı dönemde aktif bordro mevcut."))
 
+	def before_validate(self):
+		# Runs even with ignore_validate, so the unique index always guards active periods.
+		if self.personel and self.donem and self.docstatus < 2:
+			self.aktif_donem_anahtari = aktif_donem_anahtari(self.personel, self.donem)
+
+	def before_cancel(self):
+		self.aktif_donem_anahtari = None
+
 	def validate(self):
 		if self.personel:
 			validate_bordro_personel_access(self.personel)
@@ -134,13 +142,13 @@ class TRBordro(Document):
 		"""Bordro iptal edildiginde muhasebe kaydini iptal et."""
 		if not str(self.cancellation_reason or "").strip():
 			frappe.throw(_("Bordro iptali için iptal nedeni girilmelidir."))
-		# Yalnızca eski fişlerin GL satırları bordroya doğrudan referans verir.
 		self._iptal_muhasebe_kaydi()
 		if frappe.db.exists(
 			"Journal Entry Account",
 			{"parent": self.journal_entry, "reference_type": "TR Bordro", "reference_name": self.name},
 		):
-			self.flags.ignore_links = True
+			# Legacy journals left ledger rows that stay docstatus 1 after reversal; other links still block.
+			self.ignore_linked_doctypes = ("GL Entry", "Payment Ledger Entry")
 
 	def _hesapla_bordro(self):
 		"""Brut ucretten net ucrete tum kesintileri hesapla."""
@@ -476,6 +484,37 @@ class TRBordro(Document):
 			"damga_vergisi_borcu": _ensure_account(company, "360.04", "Ödenecek Damga Vergisi", "Liability"),
 			"personele_borclar": _ensure_account(company, "335.01", "Personele Borçlar", "Liability"),
 		}
+
+
+def aktif_donem_anahtari(personel: str, donem) -> str:
+	return f"{personel}|{getdate(donem):%Y-%m}"
+
+
+def backfill_aktif_donem_anahtari() -> None:
+	"""Fill period keys for payrolls created before the unique index; never pick between duplicates silently."""
+	frappe.db.add_index("TR Bordro", ["personel", "donem"])
+	taken = set(
+		frappe.get_all("TR Bordro", {"aktif_donem_anahtari": ["is", "set"]}, pluck="aktif_donem_anahtari")
+	)
+	rows = frappe.get_all(
+		"TR Bordro",
+		filters={"docstatus": ["!=", 2], "aktif_donem_anahtari": ["is", "not set"]},
+		fields=["name", "personel", "donem"],
+		order_by="docstatus desc, creation asc",
+	)
+	conflicts = []
+	for row in rows:
+		key = aktif_donem_anahtari(row.personel, row.donem)
+		if key in taken:
+			conflicts.append(row.name)
+			continue
+		frappe.db.set_value("TR Bordro", row.name, "aktif_donem_anahtari", key, update_modified=False)
+		taken.add(key)
+	if conflicts:
+		frappe.log_error(
+			"\n".join(conflicts),
+			_("Aynı personel ve dönem için birden fazla aktif bordro; mali müşavir incelemesi gerekli"),
+		)
 
 
 def _ensure_account(company: str, number: str, name: str, root_type: str) -> str:

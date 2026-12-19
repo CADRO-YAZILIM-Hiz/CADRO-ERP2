@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import time
 from pathlib import Path
 from uuid import uuid4
 
@@ -58,6 +59,8 @@ def verify_upgrade():
 	legacy = frappe.get_doc("TR Bordro", name)
 	if name != f"BORDRO-{legacy.personel}-2026-12" or str(legacy.donem) != "2026-11-15":
 		raise RuntimeError("Legacy payroll link or period changed")
+	if legacy.aktif_donem_anahtari != f"{legacy.personel}|2026-11":
+		raise RuntimeError("Legacy payroll period key was not backfilled")
 	copy = frappe.copy_doc(legacy, ignore_no_copy=False)
 	copy.donem = "2026-11-30"
 	try:
@@ -72,6 +75,52 @@ def verify_upgrade():
 	december.insert()
 	if december.name == name or not frappe.db.exists("TR Bordro", name):
 		raise RuntimeError("Legacy payroll overwritten")
+
+
+CONCURRENT_SICIL = "CICONCURRENT"
+
+
+def _require_ci_site():
+	if frappe.local.site != "test_cadro.localhost":
+		raise RuntimeError("CI site required")
+
+
+def seed_concurrency():
+	_require_ci_site()
+	frappe.get_doc(
+		{
+			"doctype": "TR Personel",
+			"ad_soyad": "CADRO CI Concurrency",
+			"sicil_no": CONCURRENT_SICIL,
+			"tc_kimlik_no": "10000000214",
+			"ise_giris_tarihi": "2026-01-01",
+			"brut_ucret": 30000,
+			"calisma_durumu": "Calisiyor",
+		}
+	).insert()
+
+
+def insert_concurrent_payroll(start_at):
+	"""Both workers read first, so their snapshots predate the other's commit."""
+	_require_ci_site()
+	employee = frappe.db.get_value("TR Personel", {"sicil_no": CONCURRENT_SICIL})
+	time.sleep(max(0.0, float(start_at) - time.time()))
+	frappe.get_doc(
+		{"doctype": "TR Bordro", "personel": employee, "donem": "2026-10-15", "durum": "Taslak"}
+	).insert()
+	# Hold the transaction so the other worker overlaps it.
+	time.sleep(3)
+
+
+def verify_concurrency():
+	_require_ci_site()
+	employee = frappe.db.get_value("TR Personel", {"sicil_no": CONCURRENT_SICIL})
+	count = frappe.db.count(
+		"TR Bordro",
+		{"personel": employee, "donem": ["between", ["2026-10-01", "2026-10-31"]], "docstatus": ["!=", 2]},
+	)
+	if count != 1:
+		raise RuntimeError(f"Expected one concurrent payroll, found {count}")
 
 
 def verify_doctype(doctype):

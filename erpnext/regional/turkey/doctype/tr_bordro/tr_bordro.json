@@ -38,7 +38,8 @@
     "second_approved_by",
     "second_approved_at",
     "cancellation_reason",
-    "journal_entry"
+    "journal_entry",
+    "aktif_donem_anahtari"
  ],
  "fields": [
   {
@@ -231,6 +232,16 @@
   "no_copy": 1,
    "options": "Journal Entry",
    "read_only": 1
+  },
+  {
+   "fieldname": "aktif_donem_anahtari",
+   "fieldtype": "Data",
+   "hidden": 1,
+   "label": "Aktif Dönem Anahtarı",
+   "length": 160,
+   "no_copy": 1,
+   "read_only": 1,
+   "unique": 1
   }
  ],
  "index_web_pages_for_search": 0,

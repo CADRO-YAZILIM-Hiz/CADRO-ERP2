@@ -82,6 +82,7 @@ class TestBordroDonem(TestCase):
 			with self.assertRaisesRegex(RuntimeError, "reversal failed"):
 				bordro.on_cancel()
 			self.assertFalse(bordro.flags.ignore_links)
+			self.assertIsNone(getattr(bordro, "ignore_linked_doctypes", None))
 			journal.cancel.side_effect = None
 			with (
 				patch.object(frappe.db, "get_value", return_value=1),

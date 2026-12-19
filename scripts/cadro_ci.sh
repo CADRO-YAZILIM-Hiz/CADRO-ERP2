@@ -65,4 +65,25 @@ for pass in 1 2; do
   "$py" "$repo/scripts/cadro_ci_site.py" "$site" verify "${verify_args[@]}"
   echo "Migration $pass: metadata, columns and 27 permission checks passed ($DB / $SCENARIO)." >> "$GITHUB_STEP_SUMMARY"
 done
+cp "$repo/scripts/cadro_ci_site.py" "$bench/apps/erpnext/erpnext/cadro_ci_site.py"
+cli --site "$site" execute erpnext.cadro_ci_site.seed_concurrency
+start_at=$(( $(date +%s) + 20 ))
+for worker in 1 2; do
+  cli --site "$site" execute erpnext.cadro_ci_site.insert_concurrent_payroll \
+    --kwargs "{'start_at': $start_at}" > "$bench/logs/concurrent-$worker.log" 2>&1 &
+  pids[$worker]=$!
+done
+passed=0
+for worker in 1 2; do
+  if wait "${pids[$worker]}"; then
+    passed=$((passed + 1))
+  elif ! grep -Eq 'aktif bordro|UniqueValidationError|Record has changed since last read|could not serialize' \
+    "$bench/logs/concurrent-$worker.log"; then
+    cat "$bench/logs/concurrent-$worker.log"
+    exit 1
+  fi
+done
+[[ $passed == 1 ]]
+cli --site "$site" execute erpnext.cadro_ci_site.verify_concurrency
+echo "Concurrent duplicate payroll: one accepted, one rejected ($DB / $SCENARIO)." >> "$GITHUB_STEP_SUMMARY"
 "$py" "$repo/scripts/cadro_ci_tests.py" "$site" | tee -a "$GITHUB_STEP_SUMMARY"
