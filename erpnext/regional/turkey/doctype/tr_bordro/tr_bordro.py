@@ -114,6 +114,10 @@ class TRBordro(Document):
 			self.aktif_donem_anahtari = aktif_donem_anahtari(self.personel, self.donem)
 
 	def before_cancel(self):
+		# Cancel saves the row before on_cancel, so an edited link would reverse an unrelated journal.
+		before = self.get_doc_before_save()
+		if before and before.journal_entry != self.journal_entry:
+			frappe.throw(_("Bordronun muhasebe fişi bağlantısı iptal sırasında değiştirilemez."))
 		self.aktif_donem_anahtari = None
 
 	def before_discard(self):

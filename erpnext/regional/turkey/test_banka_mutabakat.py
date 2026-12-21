@@ -286,6 +286,54 @@ class TestBankaFormati(IntegrationTestCase):
 		book.release_resources.assert_called_once()
 		self.assertEqual(rows, [{"date": "2026-12-17", "description": "ALINAN", "amount": 1250.5}])
 
+	def test_parse_xlsx_skips_title_row_holding_one_mapped_label(self):
+		from erpnext.regional.turkey.doctype.tr_banka_formati.tr_banka_formati import (
+			parse_turkish_bank_statement,
+		)
+
+		workbook = openpyxl.Workbook()
+		worksheet = workbook.active
+		worksheet.append(["TARİH"])
+		worksheet.append(["TARİH", "AÇIKLAMA", "TUTAR"])
+		worksheet.append(["17.12.2026", "EFT GELEN", 10])
+		buffer = BytesIO()
+		workbook.save(buffer)
+		rows = parse_turkish_bank_statement(
+			buffer.getvalue(),
+			file_type="XLSX",
+			delimiter="",
+			start_row=3,
+			mapping={"TARİH": "date", "AÇIKLAMA": "description", "TUTAR": "amount"},
+		)
+		self.assertEqual([row["description"] for row in rows], ["EFT GELEN"])
+
+	def test_parse_xlsx_bounds_uncompressed_size_and_cell_length(self):
+		from erpnext.regional.turkey.doctype.tr_banka_formati import tr_banka_formati as module
+
+		mapping = {"TARİH": "date", "TUTAR": "amount"}
+
+		def workbook_bytes(cell):
+			workbook = openpyxl.Workbook()
+			workbook.active.append(["TARİH", "TUTAR"])
+			workbook.active.append(["17.12.2026", cell])
+			buffer = BytesIO()
+			workbook.save(buffer)
+			return buffer.getvalue()
+
+		content = workbook_bytes(10)
+		with (
+			patch.object(module, "MAX_XLSX_UNCOMPRESSED_BYTES", 1024),
+			patch.object(module.openpyxl, "load_workbook") as load,
+			self.assertRaises(frappe.ValidationError),
+		):
+			module.parse_turkish_bank_statement(content, "XLSX", "", 1, mapping)
+		load.assert_not_called()
+		with self.assertRaises(frappe.ValidationError):
+			module.parse_turkish_bank_statement(workbook_bytes("9" * 1001), "XLSX", "", 1, mapping)
+		self.assertEqual(
+			module.parse_turkish_bank_statement(content, "XLSX", "", 1, mapping)[0]["amount"], 10
+		)
+
 	def test_parse_csv_statement_rejects_missing_required_headers(self):
 		from erpnext.regional.turkey.doctype.tr_banka_formati.tr_banka_formati import (
 			parse_turkish_bank_statement,
@@ -581,7 +629,9 @@ class TestMutabakatKurali(IntegrationTestCase):
 				module.frappe, "has_permission", side_effect=lambda doctype, ptype, doc: doc in visible
 			) as permission,
 		):
-			self.assertIsNone(rule._find_by_party_amount({"deposit": 100, "description": "x"}))
+			self.assertIsNone(
+				rule._find_by_party_amount({"deposit": 100, "description": "x", "currency": "TRY"})
+			)
 		# Stops as soon as a second visible candidate proves the match is ambiguous.
 		self.assertEqual(permission.call_count, 8)
 
@@ -685,6 +735,60 @@ class TestMutabakatKurali(IntegrationTestCase):
 				compiled.assert_not_called()
 		kural_module.validate_rule_constraints("regex", r"(?P<name>SINV-\d{4}-\d{5})\s+\w+", 0, 0)
 
+	def test_concatenated_ambiguous_alternatives_are_rejected(self):
+		with self.assertRaises(frappe.ValidationError):
+			kural_module.validate_rule_constraints("regex", "^" + "(a|aa)" * 32 + "$", 0, 0)
+		kural_module.validate_rule_constraints("regex", kural_module.DEFAULT_INVOICE_PATTERN, 0, 0)
+
+	def test_default_invoice_rule_captures_full_number_and_upgrades_untouched_rule(self):
+		# The first install may insert rules and commit, which would discard an earlier savepoint.
+		kural_module.install_default_rules()
+		frappe.db.savepoint("default_pattern")
+		self.addCleanup(frappe.db.rollback, save_point="default_pattern")
+		frappe.db.set_value(
+			"TR Mutabakat Kurali", "Fatura No Regex", "aciklama_desen", kural_module.LEGACY_INVOICE_PATTERN
+		)
+		kural_module.install_default_rules()
+		rule = frappe.get_doc("TR Mutabakat Kurali", "Fatura No Regex")
+		self.assertEqual(rule.aciklama_desen, kural_module.DEFAULT_INVOICE_PATTERN)
+		with patch.object(kural_module.TRMutabakatKurali, "_find_document") as find:
+			rule.match({"description": "FAT-2026-00500 odeme"})
+		self.assertEqual(find.call_args.args[0], "FAT-2026-00500")
+		frappe.db.set_value("TR Mutabakat Kurali", "Fatura No Regex", "aciklama_desen", r"FAT-(\d+)")
+		kural_module.install_default_rules()
+		self.assertEqual(
+			frappe.db.get_value("TR Mutabakat Kurali", "Fatura No Regex", "aciklama_desen"), r"FAT-(\d+)"
+		)
+
+	def test_invoice_matches_require_the_transaction_currency(self):
+		rule = frappe.get_doc(
+			{
+				"doctype": "TR Mutabakat Kurali",
+				"kural_tipi": "amount_exact",
+				"hedef_doctype": "Sales Invoice",
+				"tutar_tolerans": 0,
+				"tarih_tolerans_gun": 0,
+			}
+		)
+		with patch.object(kural_module, "_candidate_names", return_value=iter([])) as candidates:
+			self.assertIsNone(rule._find_by_party_amount({"deposit": 100}))
+			candidates.assert_not_called()
+			rule._find_by_party_amount({"deposit": 100, "currency": "TRY"})
+		self.assertEqual(candidates.call_args.args[1]["currency"], "TRY")
+
+		invoice = frappe._dict(name="SINV-1", docstatus=1, currency="USD", grand_total=100)
+		invoice.has_permission = lambda ptype: True
+		invoice.as_dict = lambda: invoice
+		with (
+			patch.object(kural_module.frappe.db, "exists", return_value=True),
+			patch.object(kural_module.frappe, "get_doc", return_value=invoice),
+		):
+			self.assertIsNone(rule._find_document("SINV-1", {"deposit": 100, "currency": "TRY"}))
+			invoice.currency = "TRY"
+			self.assertEqual(
+				rule._find_document("SINV-1", {"deposit": 100, "currency": "TRY"})["name"], "SINV-1"
+			)
+
 	def test_empty_regex_pattern_does_not_stop_rule_processing(self):
 		for pattern in (None, ""):
 			rule = frappe.get_doc(
@@ -778,11 +882,14 @@ class TestMutabakatBankSide(IntegrationTestCase):
 		frappe.db.savepoint("before_bank_side")
 		self.addCleanup(frappe.db.rollback, save_point="before_bank_side")
 
-	def _journal(self, lines):
-		accounts = [{"account": account, "debit_in_account_currency": amount} for account, amount in lines]
-		accounts.append(
-			{"account": self.offset, "credit_in_account_currency": sum(amount for _account, amount in lines)}
+	def _journal(self, lines, *, bank_credit=False):
+		amount_field, offset_field = (
+			("credit_in_account_currency", "debit_in_account_currency")
+			if bank_credit
+			else ("debit_in_account_currency", "credit_in_account_currency")
 		)
+		accounts = [{"account": account, amount_field: amount} for account, amount in lines]
+		accounts.append({"account": self.offset, offset_field: sum(amount for _account, amount in lines)})
 		return (
 			frappe.get_doc(
 				{
@@ -835,3 +942,19 @@ class TestMutabakatBankSide(IntegrationTestCase):
 		self.assertIsNone(rule.match(self._transaction(f"JE {mixed.name}", self.offset)))
 		mixed.db_set("clearance_date", "2027-01-16")
 		self.assertIsNone(rule.match(self._transaction(f"JE {mixed.name}", self.bank)))
+
+	def test_journal_without_bank_side_amount_never_matches_within_tolerance(self):
+		credit_only = self._journal([(self.bank, 600)], bank_credit=True)
+		for rule_type, pattern in (("keyword", "EFT"), ("regex", r"JE (?P<name>\S+)")):
+			rule = self._rule(rule_type, pattern)
+			rule.tutar_tolerans = 10
+			transaction = self._transaction(f"EFT JE {credit_only.name}", self.bank)
+			transaction["deposit"] = 5
+			with self.subTest(rule_type=rule_type):
+				self.assertIsNone(rule.match(transaction))
+
+	def test_journal_candidates_are_paged_until_a_second_match(self):
+		self._journal([(self.bank, 600)])
+		self._journal([(self.bank, 600)])
+		with patch.object(kural_module, "CANDIDATE_PAGE_SIZE", 1):
+			self.assertIsNone(self._rule("keyword", "EFT").match(self._transaction("EFT GELEN", self.bank)))

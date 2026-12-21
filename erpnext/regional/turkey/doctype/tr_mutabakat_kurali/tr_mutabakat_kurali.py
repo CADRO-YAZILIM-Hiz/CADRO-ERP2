@@ -29,7 +29,12 @@ except ImportError:  # Python < 3.11
 MAX_REGEX_LENGTH = 256
 MAX_REGEX_INPUT = 500
 MAX_VARIABLE_REPEATS = 2
+MAX_ALTERNATIONS = 2
 CANDIDATE_PAGE_SIZE = 100
+INVOICE_DOCTYPES = ("Sales Invoice", "Purchase Invoice")
+DEFAULT_INVOICE_PATTERN = r"(?P<name>(?:FAT|ALIS-FAT|ALIS-IADE|FAT-IADE)-\d{4}-\d+)"
+# Shipped before the named group existed; it captured only the prefix as the document name.
+LEGACY_INVOICE_PATTERN = r"(FAT|ALIS-FAT|ALIS-IADE|FAT-IADE)-(\d{4})-(\d+)"
 _REPEAT_OPS = {
 	sre_constants.MAX_REPEAT,
 	sre_constants.MIN_REPEAT,
@@ -203,6 +208,10 @@ class TRMutabakatKurali(Document):
 				return None
 		if doc.get("clearance_date"):
 			return None
+		if self.hedef_doctype in INVOICE_DOCTYPES and (
+			not bt.get("currency") or doc.get("currency") != bt["currency"]
+		):
+			return None
 		incoming = None
 		if self.hedef_doctype == "Payment Entry":
 			side = get_payment_entry_side(bt)
@@ -221,7 +230,9 @@ class TRMutabakatKurali(Document):
 			total = get_target_document_amount(self.hedef_doctype, doc.as_dict(), incoming=incoming)
 		posting_date = getattr(doc, "posting_date", getattr(doc, "transaction_date", None))
 		amount = flt(bt.get("deposit", 0) or -flt(bt.get("withdrawal", 0)))
-		if abs(total - abs(amount)) > (self.tutar_tolerans if self.tutar_tolerans > 0 else 0.01):
+		if total <= 0 or abs(total - abs(amount)) > (
+			self.tutar_tolerans if self.tutar_tolerans > 0 else 0.01
+		):
 			return None
 		if self.tarih_tolerans_gun > 0 and bt.get("date") and posting_date:
 			if abs((getdate(posting_date) - getdate(bt["date"])).days) > self.tarih_tolerans_gun:
@@ -263,10 +274,14 @@ class TRMutabakatKurali(Document):
 			je_side = get_journal_entry_side(bt)
 			if not je_side:
 				return None
-			candidates = iter(
-				_journal_entry_candidates(je_side, amount_range[1], filters.get("company"), date_range)
+			candidates = _journal_entry_candidates(
+				je_side, amount_range[1], filters.get("company"), date_range
 			)
 		else:
+			if self.hedef_doctype in INVOICE_DOCTYPES:
+				if not bt.get("currency"):
+					return None
+				filters["currency"] = bt["currency"]
 			if meta.has_field("grand_total"):
 				filters["grand_total"] = amount_range
 			elif meta.has_field("total_debit"):
@@ -321,10 +336,11 @@ def get_journal_bank_amount(name: str, side: tuple[str, str]) -> float:
 
 def _journal_entry_candidates(
 	side: tuple[str, str], amount_bounds: list[float], company: str | None, date_range: list[str] | None
-) -> list[str]:
+) -> Iterator[str]:
 	"""Journal Entries whose bank-account lines, not the whole voucher, match the amount (as ERPNext does)."""
 	je = frappe.qb.DocType("Journal Entry")
 	jea = frappe.qb.DocType("Journal Entry Account")
+	bank_amount = Sum(getattr(jea, side[1]))
 	query = (
 		frappe.qb.from_(jea)
 		.join(je)
@@ -335,14 +351,20 @@ def _journal_entry_candidates(
 		.where(je.clearance_date.isnull())
 		.where(jea.account == side[0])
 		.groupby(je.name)
-		.having(Sum(getattr(jea, side[1])).between(amount_bounds[0], amount_bounds[1]))
+		.having((bank_amount > 0) & bank_amount.between(amount_bounds[0], amount_bounds[1]))
 		.orderby(je.name)
 	)
 	if company:
 		query = query.where(je.company == company)
 	if date_range:
 		query = query.where(je.posting_date.between(date_range[0], date_range[1]))
-	return query.run(pluck=True)
+	start = 0
+	while True:
+		names = query.limit(CANDIDATE_PAGE_SIZE).offset(start).run(pluck=True)
+		yield from names
+		if len(names) < CANDIDATE_PAGE_SIZE:
+			return
+		start += CANDIDATE_PAGE_SIZE
 
 
 def _candidate_names(doctype: str, filters: dict) -> Iterator[str]:
@@ -471,7 +493,24 @@ def unsafe_regex_reason(pattern: str | None) -> str | None:
 		return _("Regex deseninde en fazla {0} değişken uzunluklu tekrar kullanılabilir.").format(
 			MAX_VARIABLE_REPEATS
 		)
+	# Concatenated ambiguous alternatives backtrack exponentially even without repetition.
+	if _count_alternations(parsed) > MAX_ALTERNATIONS:
+		return _("Regex deseninde en fazla {0} alternatif grup (|) kullanılabilir.").format(MAX_ALTERNATIONS)
 	return None
+
+
+def _count_alternations(parsed) -> int:
+	count = 0
+	for op, av in parsed:
+		if op == sre_constants.BRANCH:
+			count += 1 + sum(_count_alternations(branch) for branch in av[1])
+		elif op in _REPEAT_OPS:
+			count += _count_alternations(av[2])
+		elif op == sre_constants.SUBPATTERN:
+			count += _count_alternations(av[-1])
+		elif op == _ATOMIC_GROUP:
+			count += _count_alternations(av)
+	return count
 
 
 def _count_variable_repeats(parsed) -> int:
@@ -529,6 +568,7 @@ def apply_matching_rules(docname: str) -> dict:
 		"bank_party_name": bt.bank_party_name or "",
 		"company": company,
 		"bank_gl_account": bank_gl_account,
+		"currency": bt.currency,
 	}
 
 	rules = frappe.db.get_all(
@@ -568,7 +608,7 @@ def install_default_rules() -> int:
 		{
 			"kural_adi": "Fatura No Regex",
 			"kural_tipi": "regex",
-			"aciklama_desen": r"(FAT|ALIS-FAT|ALIS-IADE|FAT-IADE)-(\d{4})-(\d+)",
+			"aciklama_desen": DEFAULT_INVOICE_PATTERN,
 			"hedef_doctype": "Sales Invoice",
 			"tutar_tolerans": 10,
 			"tarih_tolerans_gun": 7,
@@ -624,5 +664,13 @@ def install_default_rules() -> int:
 			doc.insert()
 			frappe.db.commit()
 			count += 1
+	# Upgrade only an untouched shipped pattern; customized rules are left as they are.
+	if (
+		frappe.db.get_value("TR Mutabakat Kurali", "Fatura No Regex", "aciklama_desen")
+		== LEGACY_INVOICE_PATTERN
+	):
+		frappe.db.set_value(
+			"TR Mutabakat Kurali", "Fatura No Regex", "aciklama_desen", DEFAULT_INVOICE_PATTERN
+		)
 
 	return count

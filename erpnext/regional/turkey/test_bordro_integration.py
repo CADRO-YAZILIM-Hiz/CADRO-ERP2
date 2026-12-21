@@ -175,6 +175,8 @@ class TestBordroAccountingIntegration(IntegrationTestCase):
 		self.assertEqual(original.name, f"BORDRO-{original.personel}-2027-03")
 		self.assertTrue(original.journal_entry)
 		duplicate = frappe.copy_doc(original, ignore_no_copy=False)
+		# copy_doc keeps docstatus under frappe.in_test; the desk Duplicate action yields a draft.
+		duplicate.docstatus = 0
 		self.assertFalse(duplicate.journal_entry)
 		self.assertFalse(duplicate.approved_by)
 		self.assertFalse(duplicate.approved_at)
@@ -304,6 +306,22 @@ class TestBordroAccountingIntegration(IntegrationTestCase):
 		bordro.reload()
 		bordro.cancel()
 		self.assertEqual(frappe.db.get_value("TR Bordro", bordro.name, "docstatus"), 2)
+
+	def test_cancel_rejects_a_changed_journal_link(self):
+		bordro = self._make_bordro().submit()
+		bordro.reload()
+		other = frappe.copy_doc(frappe.get_doc("Journal Entry", bordro.journal_entry))
+		other.docstatus = 0
+		other.insert(ignore_permissions=True)
+		other.submit()
+		bordro.journal_entry = other.name
+		bordro.cancellation_reason = "Bağlantı değişikliği"
+		frappe.db.savepoint("changed_link_cancel")
+		with self.assertRaisesRegex(frappe.ValidationError, "muhasebe fişi bağlantısı"):
+			bordro.cancel()
+		frappe.db.rollback(save_point="changed_link_cancel")
+		self.assertEqual(frappe.db.get_value("Journal Entry", other.name, "docstatus"), 1)
+		self.assertEqual(frappe.db.get_value("TR Bordro", bordro.name, "docstatus"), 1)
 
 	def test_discarded_draft_releases_period(self):
 		draft = self._make_bordro()

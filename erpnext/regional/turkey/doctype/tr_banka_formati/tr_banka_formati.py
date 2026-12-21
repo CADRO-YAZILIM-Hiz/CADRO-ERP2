@@ -11,6 +11,7 @@ from __future__ import annotations
 import csv
 import io
 import math
+import zipfile
 from datetime import date, datetime
 
 import frappe
@@ -20,6 +21,36 @@ from frappe.model.document import Document
 
 MAX_STATEMENT_BYTES = 16 * 1024 * 1024
 MAX_STATEMENT_ROWS = 10000
+MAX_STATEMENT_COLUMNS = 64
+MAX_CELL_CHARS = 1000
+# Compressed size alone does not bound what openpyxl inflates (worksheets, shared strings).
+MAX_XLSX_UNCOMPRESSED_BYTES = 64 * 1024 * 1024
+MAX_XLSX_MEMBERS = 256
+
+
+def _validate_xlsx_archive(content: bytes) -> None:
+	try:
+		archive = zipfile.ZipFile(io.BytesIO(content))
+	except zipfile.BadZipFile:
+		frappe.throw(_("Geçersiz XLSX banka ekstresi."), frappe.ValidationError)
+	with archive:
+		members = archive.infolist()
+		# zipfile never inflates a member beyond its declared size, so declared sizes are a hard bound.
+		if (
+			len(members) > MAX_XLSX_MEMBERS
+			or sum(member.file_size for member in members) > MAX_XLSX_UNCOMPRESSED_BYTES
+		):
+			frappe.throw(_("XLSX banka ekstresi açılmış boyut sınırını aşıyor."), frappe.ValidationError)
+
+
+def _bounded_row(row) -> list[object]:
+	cells = list(row[:MAX_STATEMENT_COLUMNS])
+	if any(isinstance(value, str) and len(value) > MAX_CELL_CHARS for value in cells):
+		frappe.throw(
+			_("Banka ekstresi hücresi {0} karakter sınırını aşıyor.").format(MAX_CELL_CHARS),
+			frappe.ValidationError,
+		)
+	return cells
 
 
 def validate_format_document_permission(document, has_read_permission: bool) -> bool:
@@ -75,12 +106,14 @@ def _read_xls_rows(content: bytes) -> list[list[object]]:
 		if sheet.nrows > MAX_STATEMENT_ROWS:
 			frappe.throw(_("Banka ekstresi 10.000 satır sınırını aşıyor."), frappe.ValidationError)
 		return [
-			[
-				xlrd.xldate_as_datetime(cell.value, book.datemode)
-				if cell.ctype == xlrd.XL_CELL_DATE
-				else cell.value
-				for cell in sheet.row(index)
-			]
+			_bounded_row(
+				[
+					xlrd.xldate_as_datetime(cell.value, book.datemode)
+					if cell.ctype == xlrd.XL_CELL_DATE
+					else cell.value
+					for cell in sheet.row(index)[:MAX_STATEMENT_COLUMNS]
+				]
+			)
 			for index in range(sheet.nrows)
 		]
 	finally:
@@ -111,15 +144,18 @@ def parse_turkish_bank_statement(
 		for row_number, row in enumerate(reader):
 			if row_number >= MAX_STATEMENT_ROWS:
 				frappe.throw(_("Banka ekstresi 10.000 satır sınırını aşıyor."), frappe.ValidationError)
-			rows.append(row)
+			rows.append(_bounded_row(row))
 	elif file_type.upper() == "XLSX":
+		_validate_xlsx_archive(content)
 		try:
 			workbook = openpyxl.load_workbook(io.BytesIO(content), read_only=True, data_only=True)
 			worksheet = workbook.active
-			for row_number, row in enumerate(worksheet.iter_rows(values_only=True)):
+			for row_number, row in enumerate(
+				worksheet.iter_rows(values_only=True, max_col=MAX_STATEMENT_COLUMNS)
+			):
 				if row_number >= MAX_STATEMENT_ROWS:
 					frappe.throw(_("Banka ekstresi 10.000 satır sınırını aşıyor."), frappe.ValidationError)
-				rows.append(row)
+				rows.append(_bounded_row(row))
 		finally:
 			if workbook:
 				workbook.close()
@@ -138,7 +174,7 @@ def parse_turkish_bank_statement(
 		search_limit = min(len(rows), max(start_row, 1))
 		for index in range(search_limit):
 			header_row = [str(value).strip() if value is not None else "" for value in rows[index]]
-			if set(mapping).intersection(header_row):
+			if set(mapping).issubset(header_row):
 				header_index = index
 				break
 	headers = [str(value).strip() if value is not None else "" for value in rows[header_index]]
