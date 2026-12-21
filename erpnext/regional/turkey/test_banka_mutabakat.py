@@ -1036,7 +1036,9 @@ class TestMutabakatIbanPermission(IntegrationTestCase):
 		self.addCleanup(frappe.db.rollback, save_point="before_iban")
 		self.addCleanup(frappe.set_user, frappe.session.user)
 		suffix = frappe.generate_hash(length=8)
-		self.iban = f"TR{suffix.upper()}0000000000000000"
+		# Bank Account validates the ISO 13616 mod-97 check digits.
+		bban = "00061" + "0" + str(int(frappe.generate_hash(length=12), 16)).zfill(16)[-16:]
+		self.iban = f"TR{98 - int(bban + '292700') % 97:02d}{bban}"
 		self.customer, self.other_customer = (
 			frappe.get_doc(
 				{"doctype": "Customer", "customer_name": f"{name} {suffix}", "customer_type": "Company"}
