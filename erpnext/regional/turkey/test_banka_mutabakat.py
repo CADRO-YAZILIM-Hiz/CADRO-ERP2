@@ -988,6 +988,8 @@ class TestMutabakatKurali(IntegrationTestCase):
 			description="EFT",
 			deposit=10,
 			withdrawal=0,
+			unallocated_amount=10,
+			docstatus=1,
 			date="2027-01-01",
 			bank_party_iban="",
 			bank_party_name="",
@@ -1000,6 +1002,43 @@ class TestMutabakatKurali(IntegrationTestCase):
 			self.assertEqual(kural_module.apply_matching_rules("BT-1"), {"rule": None, "match": None})
 		get_doc.assert_called_once_with("Bank Transaction", "BT-1")
 		permission.assert_called_once_with("TR Mutabakat Kurali", "read", doc="Gizli Kural")
+
+	def test_rules_match_only_the_unallocated_transaction_balance(self):
+		rule = MagicMock(bank_account=None, kural_adi="Kural", kural_tipi="keyword")
+		rule.match.return_value = {"name": "JV-1"}
+		bank_account = MagicMock(company="Firma", account="Bank - T")
+		transaction = MagicMock(
+			bank_account="BA-1",
+			description="EFT",
+			docstatus=1,
+			date="2027-01-01",
+			bank_party_iban="",
+			bank_party_name="",
+		)
+		docs = {"Bank Transaction": transaction, "Bank Account": bank_account, "TR Mutabakat Kurali": rule}
+
+		def apply():
+			with (
+				patch.object(kural_module.frappe, "get_doc", side_effect=lambda doctype, name: docs[doctype]),
+				patch.object(kural_module.frappe.db, "get_all", return_value=[frappe._dict(name="Kural")]),
+				patch.object(kural_module.frappe, "has_permission", return_value=True),
+			):
+				return kural_module.apply_matching_rules("BT-1")
+
+		# 400 of a 1,000 movement is already reconciled; rules see the 600 remainder in its direction.
+		for deposit, withdrawal, expected in ((1000, 0, (600, 0, 600)), (0, 1000, (0, 600, -600))):
+			with self.subTest(deposit=deposit):
+				transaction.deposit, transaction.withdrawal = deposit, withdrawal
+				transaction.unallocated_amount = 600
+				self.assertEqual(apply()["match"], {"name": "JV-1"})
+				sent = rule.match.call_args.args[0]
+				self.assertEqual((sent["deposit"], sent["withdrawal"], sent["amount"]), expected)
+		rule.match.reset_mock()
+		for docstatus, unallocated in ((1, 0), (2, 600)):
+			with self.subTest(docstatus=docstatus, unallocated=unallocated):
+				transaction.docstatus, transaction.unallocated_amount = docstatus, unallocated
+				self.assertEqual(apply(), {"rule": None, "match": None})
+		rule.match.assert_not_called()
 
 	def test_bank_reconciliation_roles_can_read_but_not_change_rules(self):
 		meta = frappe.get_meta("TR Mutabakat Kurali", cached=False)

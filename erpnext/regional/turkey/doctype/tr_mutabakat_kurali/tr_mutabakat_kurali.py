@@ -682,6 +682,12 @@ def apply_matching_rules(docname: str) -> dict:
 	"""
 	bt = frappe.get_doc("Bank Transaction", docname)
 	bt.check_permission("read")
+	# Like bank_reconciliation_tool.check_matching, only the unreconciled balance is matched.
+	remaining = flt(bt.unallocated_amount)
+	if bt.docstatus == 2 or remaining <= 0:
+		return {"rule": None, "match": None}
+	incoming = flt(bt.deposit) > flt(bt.withdrawal)
+	deposit, withdrawal = (remaining, 0.0) if incoming else (0.0, remaining)
 	company = None
 	bank_gl_account = None
 	if bt.bank_account:
@@ -692,10 +698,10 @@ def apply_matching_rules(docname: str) -> dict:
 
 	transaction = {
 		"description": bt.description or "",
-		"amount": flt(bt.deposit or -flt(bt.withdrawal)),
+		"amount": deposit or -withdrawal,
 		"date": str(bt.date),
-		"deposit": flt(bt.deposit),
-		"withdrawal": flt(bt.withdrawal),
+		"deposit": deposit,
+		"withdrawal": withdrawal,
 		"iban": bt.bank_party_iban or "",
 		"bank_party_name": bt.bank_party_name or "",
 		"company": company,
