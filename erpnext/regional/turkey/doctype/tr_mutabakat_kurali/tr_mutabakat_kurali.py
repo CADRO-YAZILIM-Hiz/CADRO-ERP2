@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator
-from itertools import combinations
+from itertools import chain, combinations
 from typing import TYPE_CHECKING
 
 import frappe
@@ -33,6 +33,8 @@ MAX_ALTERNATIONS = 2
 CANDIDATE_PAGE_SIZE = 100
 MIN_MATCH_AMOUNT = 0.01
 INVOICE_DOCTYPES = ("Sales Invoice", "Purchase Invoice")
+# Vouchers Bank Transactions allocate against; ERPNext subtracts earlier allocations before matching.
+VOUCHER_DOCTYPES = ("Payment Entry", "Journal Entry")
 # Group 1 is the document name; `(?P<name>...)` cannot be stored because Frappe strips `<name>` as HTML.
 DEFAULT_INVOICE_PATTERN = r"((?:FAT|ALIS-FAT|ALIS-IADE|FAT-IADE)-\d{4}-\d+)"
 # Shipped earlier; group 1 captured only the prefix as the document name.
@@ -212,9 +214,10 @@ class TRMutabakatKurali(Document):
 		party = get_party_filters(self.hedef_doctype, bt)
 		if party is None or any(doc.get(field) != value for field, value in party.items()):
 			return None
+		# outstanding_amount is held in the party account currency, not the invoice currency.
 		if self.hedef_doctype in INVOICE_DOCTYPES and (
 			not bt.get("currency")
-			or doc.get("currency") != bt["currency"]
+			or doc.get("party_account_currency") != bt["currency"]
 			or not invoice_matches_direction(self.hedef_doctype, bt)
 			or doc.get("is_return")
 			or flt(doc.get("outstanding_amount")) <= 0
@@ -236,6 +239,9 @@ class TRMutabakatKurali(Document):
 			total = get_journal_bank_amount(doc.name, je_side)
 		else:
 			total = get_target_document_amount(self.hedef_doctype, doc.as_dict(), incoming=incoming)
+		if self.hedef_doctype in VOUCHER_DOCTYPES:
+			allocated = _allocated_amounts(self.hedef_doctype, bt["bank_gl_account"], [doc.name])
+			total -= allocated.get(doc.name, 0)
 		posting_date = getattr(doc, "posting_date", getattr(doc, "transaction_date", None))
 		amount = flt(bt.get("deposit", 0) or -flt(bt.get("withdrawal", 0)))
 		if total <= 0 or abs(total - abs(amount)) > (
@@ -277,27 +283,36 @@ class TRMutabakatKurali(Document):
 			filters["posting_date"] = ["between", date_range]
 		incoming = None
 		je_side = None
+		allocated = {}
 		if self.hedef_doctype == "Payment Entry":
 			side = get_payment_entry_side(bt)
 			if not side:
 				return None
 			filters.update(side[0])
-			filters[f"{side[1]}_amount_after_tax"] = amount_range
 			filters["clearance_date"] = ["is", "not set"]
 			incoming = side[1] == "received"
-			candidates = _candidate_names(self.hedef_doctype, filters)
+			amount_field = f"{side[1]}_amount_after_tax"
+			allocated = _allocated_amounts(self.hedef_doctype, bt["bank_gl_account"])
+			unallocated = {**filters, amount_field: amount_range}
+			if allocated:
+				unallocated["name"] = ["not in", list(allocated)]
+			candidates = chain(
+				_candidate_names(self.hedef_doctype, unallocated),
+				_partially_allocated_payments(filters, amount_field, allocated, amount_range[1]),
+			)
 		elif self.hedef_doctype == "Journal Entry":
 			je_side = get_journal_entry_side(bt)
 			if not je_side:
 				return None
+			allocated = _allocated_amounts(self.hedef_doctype, je_side[0])
 			candidates = _journal_entry_candidates(
-				je_side, amount_range[1], filters.get("company"), date_range
+				je_side, amount_range[1], filters.get("company"), date_range, allocated
 			)
 		else:
 			if self.hedef_doctype in INVOICE_DOCTYPES:
 				if not bt.get("currency") or not invoice_matches_direction(self.hedef_doctype, bt):
 					return None
-				filters["currency"] = bt["currency"]
+				filters["party_account_currency"] = bt["currency"]
 				filters["is_return"] = 0
 				filters["outstanding_amount"] = amount_range
 			elif meta.has_field("grand_total"):
@@ -319,6 +334,7 @@ class TRMutabakatKurali(Document):
 			total = get_journal_bank_amount(doc.name, je_side)
 		else:
 			total = get_target_document_amount(self.hedef_doctype, doc.as_dict(), incoming=incoming)
+		total -= allocated.get(doc.name, 0)
 		return {
 			"doctype": self.hedef_doctype,
 			"name": doc.name,
@@ -385,18 +401,73 @@ def get_journal_bank_amount(name: str, side: tuple[str, str, str]) -> float:
 	return flt(rows[0][1]) if rows and flt(rows[0][0]) > 0 else 0.0
 
 
+def _allocated_amounts(doctype: str, account: str, names: list[str] | None = None) -> dict[str, float]:
+	"""Amounts submitted Bank Transactions on the bank GL account already allocated to uncleared vouchers.
+
+	Mirrors bank_reconciliation_tool.subtract_allocations; uncleared vouchers with allocations are few.
+	"""
+	btp = frappe.qb.DocType("Bank Transaction Payments")
+	bt = frappe.qb.DocType("Bank Transaction")
+	ba = frappe.qb.DocType("Bank Account")
+	target = frappe.qb.DocType(doctype)
+	query = (
+		frappe.qb.from_(btp)
+		.join(bt)
+		.on(bt.name == btp.parent)
+		.join(ba)
+		.on(ba.name == bt.bank_account)
+		.join(target)
+		.on(target.name == btp.payment_entry)
+		.select(btp.payment_entry, Sum(btp.allocated_amount))
+		.where(btp.payment_document == doctype)
+		.where(bt.docstatus == 1)
+		.where(ba.account == account)
+		.where(target.docstatus == 1)
+		.where(target.clearance_date.isnull())
+		.groupby(btp.payment_entry)
+	)
+	if names is not None:
+		query = query.where(btp.payment_entry.isin(names))
+	return {name: flt(total) for name, total in query.run() if flt(total) > 0}
+
+
+def _within_remaining(rows, allocated: dict[str, float], amount_bounds: list[float]) -> list[str]:
+	"""Names of (name, gross) rows whose unallocated remainder lies within the bounds."""
+	return sorted(
+		name for name, gross in rows if amount_bounds[0] <= flt(gross) - allocated[name] <= amount_bounds[1]
+	)
+
+
+def _partially_allocated_payments(
+	filters: dict, amount_field: str, allocated: dict[str, float], amount_bounds: list[float]
+) -> Iterator[str]:
+	if not allocated:
+		return
+	rows = frappe.get_all(
+		"Payment Entry",
+		filters={**filters, "name": ["in", list(allocated)]},
+		fields=["name", amount_field],
+		as_list=True,
+	)
+	yield from _within_remaining(rows, allocated, amount_bounds)
+
+
 def _journal_entry_candidates(
-	side: tuple[str, str, str], amount_bounds: list[float], company: str | None, date_range: list[str] | None
+	side: tuple[str, str, str],
+	amount_bounds: list[float],
+	company: str | None,
+	date_range: list[str] | None,
+	allocated: dict[str, float] | None = None,
 ) -> Iterator[str]:
 	"""Uncleared Journal Entries whose bank ledger rows move money in the transaction's direction."""
+	allocated = allocated or {}
 	je = frappe.qb.DocType("Journal Entry")
 	gle = frappe.qb.DocType("GL Entry")
 	net, bank_amount = _bank_ledger_amounts(gle, side)
-	query = (
+	base = (
 		frappe.qb.from_(gle)
 		.join(je)
 		.on(gle.voucher_no == je.name)
-		.select(je.name)
 		.where(gle.voucher_type == "Journal Entry")
 		.where(gle.is_cancelled == 0)
 		.where(je.docstatus == 1)
@@ -404,20 +475,27 @@ def _journal_entry_candidates(
 		.where(je.clearance_date.isnull())
 		.where(gle.account == side[0])
 		.groupby(je.name)
+	)
+	if company:
+		base = base.where(je.company == company)
+	if date_range:
+		base = base.where(je.posting_date.between(date_range[0], date_range[1]))
+	query = base.where(je.name.notin(list(allocated))) if allocated else base
+	query = (
+		query.select(je.name)
 		.having((net > 0) & bank_amount.between(amount_bounds[0], amount_bounds[1]))
 		.orderby(je.name)
 	)
-	if company:
-		query = query.where(je.company == company)
-	if date_range:
-		query = query.where(je.posting_date.between(date_range[0], date_range[1]))
 	start = 0
 	while True:
 		names = query.limit(CANDIDATE_PAGE_SIZE).offset(start).run(pluck=True)
 		yield from names
 		if len(names) < CANDIDATE_PAGE_SIZE:
-			return
+			break
 		start += CANDIDATE_PAGE_SIZE
+	if allocated:
+		rows = base.select(je.name, bank_amount).where(je.name.isin(list(allocated))).having(net > 0).run()
+		yield from _within_remaining(rows, allocated, amount_bounds)
 
 
 def _candidate_names(doctype: str, filters: dict) -> Iterator[str]:

@@ -766,7 +766,7 @@ class TestMutabakatKurali(IntegrationTestCase):
 			frappe.db.get_value("TR Mutabakat Kurali", "Fatura No Regex", "aciklama_desen"), r"FAT-(\d+)"
 		)
 
-	def test_invoice_matches_require_the_transaction_currency(self):
+	def test_invoice_matches_require_the_party_account_currency(self):
 		rule = frappe.get_doc(
 			{
 				"doctype": "TR Mutabakat Kurali",
@@ -780,10 +780,19 @@ class TestMutabakatKurali(IntegrationTestCase):
 			self.assertIsNone(rule._find_by_party_amount({"deposit": 100}))
 			candidates.assert_not_called()
 			rule._find_by_party_amount({"deposit": 100, "currency": "TRY"})
-		self.assertEqual(candidates.call_args.args[1]["currency"], "TRY")
+		filters = candidates.call_args.args[1]
+		self.assertEqual(filters["party_account_currency"], "TRY")
+		self.assertNotIn("currency", filters)
 
+		# A USD invoice on a TRY receivable account keeps its open balance in TRY.
 		invoice = frappe._dict(
-			name="SINV-1", docstatus=1, currency="USD", grand_total=100, outstanding_amount=100, is_return=0
+			name="SINV-1",
+			docstatus=1,
+			currency="USD",
+			party_account_currency="TRY",
+			grand_total=100,
+			outstanding_amount=3500,
+			is_return=0,
 		)
 		invoice.has_permission = lambda ptype: True
 		invoice.as_dict = lambda: invoice
@@ -791,18 +800,17 @@ class TestMutabakatKurali(IntegrationTestCase):
 			patch.object(kural_module.frappe.db, "exists", return_value=True),
 			patch.object(kural_module.frappe, "get_doc", return_value=invoice),
 		):
-			self.assertIsNone(rule._find_document("SINV-1", {"deposit": 100, "currency": "TRY"}))
-			invoice.currency = "TRY"
 			self.assertEqual(
-				rule._find_document("SINV-1", {"deposit": 100, "currency": "TRY"})["name"], "SINV-1"
+				rule._find_document("SINV-1", {"deposit": 3500, "currency": "TRY"})["name"], "SINV-1"
 			)
+			self.assertIsNone(rule._find_document("SINV-1", {"deposit": 3500, "currency": "USD"}))
 			# A payment out never settles a sales invoice, and settled or return invoices never match.
-			self.assertIsNone(rule._find_document("SINV-1", {"withdrawal": 100, "currency": "TRY"}))
+			self.assertIsNone(rule._find_document("SINV-1", {"withdrawal": 3500, "currency": "TRY"}))
 			for field, value in (("outstanding_amount", 0), ("is_return", 1)):
 				with self.subTest(field=field):
 					original = invoice[field]
 					invoice[field] = value
-					self.assertIsNone(rule._find_document("SINV-1", {"deposit": 100, "currency": "TRY"}))
+					self.assertIsNone(rule._find_document("SINV-1", {"deposit": 3500, "currency": "TRY"}))
 					invoice[field] = original
 
 	def test_invoice_candidates_follow_direction_and_open_balance(self):
@@ -845,7 +853,13 @@ class TestMutabakatKurali(IntegrationTestCase):
 			}
 		)
 		invoice = frappe._dict(
-			name="SINV-1", docstatus=1, currency="TRY", grand_total=100, outstanding_amount=40, is_return=0
+			name="SINV-1",
+			docstatus=1,
+			currency="TRY",
+			party_account_currency="TRY",
+			grand_total=100,
+			outstanding_amount=40,
+			is_return=0,
 		)
 		invoice.has_permission = lambda ptype: True
 		invoice.as_dict = lambda: invoice
@@ -882,6 +896,7 @@ class TestMutabakatKurali(IntegrationTestCase):
 			name="SINV-B",
 			docstatus=1,
 			currency="TRY",
+			party_account_currency="TRY",
 			customer="CUST-B",
 			outstanding_amount=100,
 			is_return=0,
@@ -910,6 +925,32 @@ class TestMutabakatKurali(IntegrationTestCase):
 			candidates.call_args.args[1]["received_amount_after_tax"],
 			["between", [kural_module.MIN_MATCH_AMOUNT, 300]],
 		)
+
+	def test_partially_allocated_payment_matches_only_its_remaining_amount(self):
+		rule = frappe.get_doc(
+			{
+				"doctype": "TR Mutabakat Kurali",
+				"kural_tipi": "amount_exact",
+				"hedef_doctype": "Payment Entry",
+				"tutar_tolerans": 0,
+				"tarih_tolerans_gun": 0,
+			}
+		)
+		payment = frappe._dict(name="PE-1", received_amount_after_tax=1000)
+		payment.as_dict = lambda: payment
+		for deposit, expected in ((600, 600), (1000, None)):
+			with (
+				self.subTest(deposit=deposit),
+				patch.object(kural_module, "_allocated_amounts", return_value={"PE-1": 400}),
+				patch.object(kural_module, "_candidate_names", return_value=iter([])) as candidates,
+				patch.object(kural_module.frappe, "get_all", return_value=[("PE-1", 1000)]),
+				patch.object(kural_module.frappe, "has_permission", return_value=True),
+				patch.object(kural_module.frappe, "get_doc", return_value=payment),
+			):
+				result = rule._find_by_party_amount({"deposit": deposit, "bank_gl_account": "Bank - T"})
+				self.assertEqual(result and result["grand_total"], expected)
+				# Gross-amount lookups must never return a voucher that is already partly allocated.
+				self.assertEqual(candidates.call_args.args[1]["name"], ["not in", ["PE-1"]])
 
 	def test_empty_regex_pattern_does_not_stop_rule_processing(self):
 		for pattern in (None, ""):
@@ -1110,6 +1151,47 @@ class TestMutabakatBankSide(IntegrationTestCase):
 				transaction["deposit"] = expected
 				result = self._rule(rule_type, pattern).match(transaction)
 				self.assertEqual((result["name"], result["grand_total"]), (journal.name, expected))
+
+	def test_partially_allocated_journal_matches_only_its_remaining_amount(self):
+		journal = self._journal([(self.bank, 1000)])
+		frappe.get_doc({"doctype": "Bank", "bank_name": "CADRO Test Bankasi"}).insert(
+			ignore_if_duplicate=True
+		)
+		bank_account = frappe.get_doc(
+			{
+				"doctype": "Bank Account",
+				"account_name": "CADRO Mutabakat Hesabi",
+				"bank": "CADRO Test Bankasi",
+				"account": self.bank,
+				"is_company_account": 1,
+				"company": self.company,
+			}
+		).insert(ignore_permissions=True)
+		frappe.get_doc(
+			{
+				"doctype": "Bank Transaction",
+				"date": "2027-01-15",
+				"deposit": 400,
+				"currency": frappe.db.get_value("Account", self.bank, "account_currency"),
+				"bank_account": bank_account.name,
+				"payment_entries": [
+					{
+						"payment_document": "Journal Entry",
+						"payment_entry": journal.name,
+						"allocated_amount": 0,
+					}
+				],
+			}
+		).insert(ignore_permissions=True).submit()
+		self.assertFalse(frappe.db.get_value("Journal Entry", journal.name, "clearance_date"))
+		for rule_type, pattern in (("keyword", "EFT"), ("regex", r"JE (\S+)")):
+			with self.subTest(rule_type=rule_type):
+				rule = self._rule(rule_type, pattern)
+				transaction = self._transaction(f"EFT JE {journal.name}", self.bank)
+				result = rule.match(transaction)
+				self.assertEqual((result["name"], result["grand_total"]), (journal.name, 600))
+				transaction["deposit"] = 1000
+				self.assertIsNone(rule.match(transaction))
 
 
 class TestMutabakatIbanPermission(IntegrationTestCase):
