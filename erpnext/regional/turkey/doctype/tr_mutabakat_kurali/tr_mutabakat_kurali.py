@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.query_builder.functions import Sum
+from frappe.query_builder.functions import Abs, Sum
 from frappe.utils import add_days, flt, getdate
 
 try:
@@ -31,6 +31,7 @@ MAX_REGEX_INPUT = 500
 MAX_VARIABLE_REPEATS = 2
 MAX_ALTERNATIONS = 2
 CANDIDATE_PAGE_SIZE = 100
+MIN_MATCH_AMOUNT = 0.01
 INVOICE_DOCTYPES = ("Sales Invoice", "Purchase Invoice")
 # Group 1 is the document name; `(?P<name>...)` cannot be stored because Frappe strips `<name>` as HTML.
 DEFAULT_INVOICE_PATTERN = r"((?:FAT|ALIS-FAT|ALIS-IADE|FAT-IADE)-\d{4}-\d+)"
@@ -208,6 +209,9 @@ class TRMutabakatKurali(Document):
 				return None
 		if doc.get("clearance_date"):
 			return None
+		party = get_party_filters(self.hedef_doctype, bt)
+		if party is None or any(doc.get(field) != value for field, value in party.items()):
+			return None
 		if self.hedef_doctype in INVOICE_DOCTYPES and (
 			not bt.get("currency")
 			or doc.get("currency") != bt["currency"]
@@ -254,7 +258,15 @@ class TRMutabakatKurali(Document):
 		company = bt.get("company")
 		if company and meta.has_field("company"):
 			filters["company"] = company
-		amount_range = ["between", [abs(amount) - self.tutar_tolerans, abs(amount) + self.tutar_tolerans]]
+		party = get_party_filters(self.hedef_doctype, bt)
+		if party is None:
+			return None
+		filters.update(party)
+		# A tolerance wider than the amount must not admit zero or negative movements.
+		amount_range = [
+			"between",
+			[max(abs(amount) - self.tutar_tolerans, MIN_MATCH_AMOUNT), abs(amount) + self.tutar_tolerans],
+		]
 		date_range = None
 		if self.tarih_tolerans_gun > 0 and bt.get("date") and meta.has_field("posting_date"):
 			bt_date = getdate(bt["date"])
@@ -287,8 +299,8 @@ class TRMutabakatKurali(Document):
 					return None
 				filters["currency"] = bt["currency"]
 				filters["is_return"] = 0
-				filters["outstanding_amount"] = [">", 0]
-			if meta.has_field("grand_total"):
+				filters["outstanding_amount"] = amount_range
+			elif meta.has_field("grand_total"):
 				filters["grand_total"] = amount_range
 			elif meta.has_field("total_debit"):
 				filters["total_debit"] = amount_range
@@ -322,6 +334,20 @@ def invoice_matches_direction(doctype: str, bt: dict) -> bool:
 	return flt(bt.get("withdrawal")) > 0
 
 
+def get_party_filters(doctype: str, bt: dict) -> dict | None:
+	"""Fields a target must match for a transaction already assigned to a party; None means no target can."""
+	party_type, party = bt.get("party_type"), bt.get("party")
+	if not (party_type and party):
+		return {}
+	if doctype == "Sales Invoice":
+		return {"customer": party} if party_type == "Customer" else None
+	if doctype == "Purchase Invoice":
+		return {"supplier": party} if party_type == "Supplier" else None
+	if doctype == "Payment Entry":
+		return {"party_type": party_type, "party": party}
+	return {}
+
+
 def get_journal_entry_side(bt: dict) -> tuple[str, str, str] | None:
 	"""Return the bank GL account and the account-currency fields whose difference is the bank movement."""
 	account = bt.get("bank_gl_account")
@@ -334,42 +360,51 @@ def get_journal_entry_side(bt: dict) -> tuple[str, str, str] | None:
 	return None
 
 
-def _net_bank_amount(jea, side: tuple[str, str, str]):
-	# Net, not one-sided: a voucher posting both sides to the bank moves only the difference.
-	return Sum(getattr(jea, side[1])) - Sum(getattr(jea, side[2]))
+def _bank_ledger_amounts(gle, side: tuple[str, str, str]):
+	"""(directional net, reconciliation amount) of a voucher's bank ledger rows.
+
+	The second term is ERPNext's allocation amount (bank_transaction.get_related_bank_gl_entries),
+	so a suggested match clears the voucher when reconciled.
+	"""
+	net = Sum(getattr(gle, side[1])) - Sum(getattr(gle, side[2]))
+	return net, Sum(Abs(gle.credit_in_account_currency - gle.debit_in_account_currency))
 
 
 def get_journal_bank_amount(name: str, side: tuple[str, str, str]) -> float:
-	jea = frappe.qb.DocType("Journal Entry Account")
+	gle = frappe.qb.DocType("GL Entry")
+	net, amount = _bank_ledger_amounts(gle, side)
 	rows = (
-		frappe.qb.from_(jea)
-		.select(_net_bank_amount(jea, side))
-		.where(jea.parent == name)
-		.where(jea.parenttype == "Journal Entry")
-		.where(jea.account == side[0])
+		frappe.qb.from_(gle)
+		.select(net, amount)
+		.where(gle.voucher_type == "Journal Entry")
+		.where(gle.voucher_no == name)
+		.where(gle.account == side[0])
+		.where(gle.is_cancelled == 0)
 		.run()
 	)
-	return flt(rows[0][0]) if rows else 0.0
+	return flt(rows[0][1]) if rows and flt(rows[0][0]) > 0 else 0.0
 
 
 def _journal_entry_candidates(
 	side: tuple[str, str, str], amount_bounds: list[float], company: str | None, date_range: list[str] | None
 ) -> Iterator[str]:
-	"""Journal Entries whose bank-account lines, not the whole voucher, match the amount (as ERPNext does)."""
+	"""Uncleared Journal Entries whose bank ledger rows move money in the transaction's direction."""
 	je = frappe.qb.DocType("Journal Entry")
-	jea = frappe.qb.DocType("Journal Entry Account")
-	bank_amount = _net_bank_amount(jea, side)
+	gle = frappe.qb.DocType("GL Entry")
+	net, bank_amount = _bank_ledger_amounts(gle, side)
 	query = (
-		frappe.qb.from_(jea)
+		frappe.qb.from_(gle)
 		.join(je)
-		.on(jea.parent == je.name)
+		.on(gle.voucher_no == je.name)
 		.select(je.name)
+		.where(gle.voucher_type == "Journal Entry")
+		.where(gle.is_cancelled == 0)
 		.where(je.docstatus == 1)
 		.where(je.voucher_type != "Opening Entry")
 		.where(je.clearance_date.isnull())
-		.where(jea.account == side[0])
+		.where(gle.account == side[0])
 		.groupby(je.name)
-		.having((bank_amount > 0) & bank_amount.between(amount_bounds[0], amount_bounds[1]))
+		.having((net > 0) & bank_amount.between(amount_bounds[0], amount_bounds[1]))
 		.orderby(je.name)
 	)
 	if company:
@@ -427,7 +462,8 @@ def validate_counterparty_permission(
 def get_target_document_amount(doctype: str, document: dict, *, incoming: bool | None = None) -> float:
 	"""Return the reconciliation amount; Payment Entry uses only the bank-account side."""
 	if doctype in ("Sales Invoice", "Purchase Invoice"):
-		return flt(document.get("grand_total"))
+		# The remaining balance, not the original total, is what a bank payment settles.
+		return flt(document.get("outstanding_amount"))
 	if doctype == "Payment Entry":
 		if incoming is None:
 			return 0.0
@@ -587,6 +623,8 @@ def apply_matching_rules(docname: str) -> dict:
 		"company": company,
 		"bank_gl_account": bank_gl_account,
 		"currency": bt.currency,
+		"party_type": bt.party_type,
+		"party": bt.party,
 	}
 
 	rules = frappe.db.get_all(

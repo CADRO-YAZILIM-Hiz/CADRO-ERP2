@@ -829,7 +829,84 @@ class TestMutabakatKurali(IntegrationTestCase):
 		with patch.object(kural_module, "_candidate_names", return_value=iter([])) as candidates:
 			rule._find_by_party_amount({"withdrawal": 100, "currency": "TRY"})
 		filters = candidates.call_args.args[1]
-		self.assertEqual((filters["is_return"], filters["outstanding_amount"]), (0, [">", 0]))
+		self.assertEqual((filters["is_return"], filters["outstanding_amount"]), (0, ["between", [100, 100]]))
+
+	def test_partially_paid_invoice_matches_its_outstanding_balance(self):
+		rule = frappe.get_doc(
+			{
+				"doctype": "TR Mutabakat Kurali",
+				"kural_tipi": "regex",
+				"hedef_doctype": "Sales Invoice",
+				"tutar_tolerans": 0,
+				"tarih_tolerans_gun": 0,
+			}
+		)
+		invoice = frappe._dict(
+			name="SINV-1", docstatus=1, currency="TRY", grand_total=100, outstanding_amount=40, is_return=0
+		)
+		invoice.has_permission = lambda ptype: True
+		invoice.as_dict = lambda: invoice
+		with (
+			patch.object(kural_module.frappe.db, "exists", return_value=True),
+			patch.object(kural_module.frappe, "get_doc", return_value=invoice),
+		):
+			self.assertEqual(
+				rule._find_document("SINV-1", {"deposit": 40, "currency": "TRY"})["grand_total"], 40
+			)
+			self.assertIsNone(rule._find_document("SINV-1", {"deposit": 100, "currency": "TRY"}))
+
+	def test_assigned_party_is_enforced_on_targets(self):
+		assigned = {"party_type": "Customer", "party": "CUST-A"}
+		self.assertEqual(kural_module.get_party_filters("Sales Invoice", assigned), {"customer": "CUST-A"})
+		self.assertIsNone(kural_module.get_party_filters("Purchase Invoice", assigned))
+		self.assertEqual(kural_module.get_party_filters("Payment Entry", assigned), assigned)
+		self.assertEqual(kural_module.get_party_filters("Sales Invoice", {}), {})
+
+		rule = frappe.get_doc(
+			{
+				"doctype": "TR Mutabakat Kurali",
+				"kural_tipi": "amount_exact",
+				"hedef_doctype": "Sales Invoice",
+				"tutar_tolerans": 0,
+				"tarih_tolerans_gun": 0,
+			}
+		)
+		transaction = {"deposit": 100, "currency": "TRY", **assigned}
+		with patch.object(kural_module, "_candidate_names", return_value=iter([])) as candidates:
+			rule._find_by_party_amount(transaction)
+		self.assertEqual(candidates.call_args.args[1]["customer"], "CUST-A")
+		invoice = frappe._dict(
+			name="SINV-B",
+			docstatus=1,
+			currency="TRY",
+			customer="CUST-B",
+			outstanding_amount=100,
+			is_return=0,
+		)
+		invoice.has_permission = lambda ptype: True
+		invoice.as_dict = lambda: invoice
+		with (
+			patch.object(kural_module.frappe.db, "exists", return_value=True),
+			patch.object(kural_module.frappe, "get_doc", return_value=invoice),
+		):
+			self.assertIsNone(rule._find_document("SINV-B", transaction))
+
+	def test_tolerance_never_admits_nonpositive_payment_amounts(self):
+		rule = frappe.get_doc(
+			{
+				"doctype": "TR Mutabakat Kurali",
+				"kural_tipi": "amount_exact",
+				"hedef_doctype": "Payment Entry",
+				"tutar_tolerans": 200,
+				"tarih_tolerans_gun": 0,
+			}
+		)
+		with patch.object(kural_module, "_candidate_names", return_value=iter([])) as candidates:
+			rule._find_by_party_amount({"deposit": 100, "bank_gl_account": "Bank - T"})
+		self.assertEqual(
+			candidates.call_args.args[1]["received_amount_after_tax"],
+			["between", [kural_module.MIN_MATCH_AMOUNT, 300]],
+		)
 
 	def test_empty_regex_pattern_does_not_stop_rule_processing(self):
 		for pattern in (None, ""):
@@ -1001,8 +1078,9 @@ class TestMutabakatBankSide(IntegrationTestCase):
 		with patch.object(kural_module, "CANDIDATE_PAGE_SIZE", 1):
 			self.assertIsNone(self._rule("keyword", "EFT").match(self._transaction("EFT GELEN", self.bank)))
 
-	def test_journal_amount_is_the_net_bank_movement(self):
-		# Debit 1000 and credit 400 on the bank move 600 in; a one-sided sum would report 1000.
+	def test_journal_amount_matches_erpnext_reconciliation_allocation(self):
+		from erpnext.accounts.doctype.bank_transaction.bank_transaction import get_related_bank_gl_entries
+
 		journal = (
 			frappe.get_doc(
 				{
@@ -1019,12 +1097,16 @@ class TestMutabakatBankSide(IntegrationTestCase):
 			.insert(ignore_permissions=True)
 			.submit()
 		)
+		# A suggestion must equal what reconciliation allocates, or the voucher stays uncleared.
+		expected = get_related_bank_gl_entries([("Journal Entry", journal.name)])[
+			("Journal Entry", journal.name)
+		][self.bank]
 		for rule_type, pattern in (("keyword", "EFT"), ("regex", r"JE (\S+)")):
 			with self.subTest(rule_type=rule_type):
-				result = self._rule(rule_type, pattern).match(
-					self._transaction(f"EFT JE {journal.name}", self.bank)
-				)
-				self.assertEqual((result["name"], result["grand_total"]), (journal.name, 600))
+				transaction = self._transaction(f"EFT JE {journal.name}", self.bank)
+				transaction["deposit"] = expected
+				result = self._rule(rule_type, pattern).match(transaction)
+				self.assertEqual((result["name"], result["grand_total"]), (journal.name, expected))
 
 
 class TestMutabakatIbanPermission(IntegrationTestCase):
