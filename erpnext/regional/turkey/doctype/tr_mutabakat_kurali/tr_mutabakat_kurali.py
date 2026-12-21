@@ -688,13 +688,15 @@ def apply_matching_rules(docname: str) -> dict:
 		return {"rule": None, "match": None}
 	incoming = flt(bt.deposit) > flt(bt.withdrawal)
 	deposit, withdrawal = (remaining, 0.0) if incoming else (0.0, remaining)
-	company = None
-	bank_gl_account = None
-	if bt.bank_account:
-		bank_account = frappe.get_doc("Bank Account", bt.bank_account)
-		bank_account.check_permission("read")
-		company = getattr(bank_account, "company", None)
-		bank_gl_account = bank_account.account
+	if not bt.bank_account:
+		return {"rule": None, "match": None}
+	bank_account = frappe.get_doc("Bank Account", bt.bank_account)
+	bank_account.check_permission("read")
+	company = bank_account.company
+	bank_gl_account = bank_account.account
+	# Only company accounts are validated to a company and its bank GL account; without both, filters vanish.
+	if not (bank_account.is_company_account and company and bank_gl_account):
+		return {"rule": None, "match": None}
 
 	transaction = {
 		"description": bt.description or "",

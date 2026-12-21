@@ -984,7 +984,7 @@ class TestMutabakatKurali(IntegrationTestCase):
 
 	def test_unreadable_rules_are_neither_run_nor_disclosed(self):
 		transaction = MagicMock(
-			bank_account=None,
+			bank_account="BA-1",
 			description="EFT",
 			deposit=10,
 			withdrawal=0,
@@ -994,19 +994,23 @@ class TestMutabakatKurali(IntegrationTestCase):
 			bank_party_iban="",
 			bank_party_name="",
 		)
+		bank_account = MagicMock(is_company_account=1, company="Firma", account="Bank - T")
+		docs = {"Bank Transaction": transaction, "Bank Account": bank_account}
 		with (
-			patch.object(kural_module.frappe, "get_doc", return_value=transaction) as get_doc,
+			patch.object(
+				kural_module.frappe, "get_doc", side_effect=lambda doctype, name: docs[doctype]
+			) as get_doc,
 			patch.object(kural_module.frappe.db, "get_all", return_value=[frappe._dict(name="Gizli Kural")]),
 			patch.object(kural_module.frappe, "has_permission", return_value=False) as permission,
 		):
 			self.assertEqual(kural_module.apply_matching_rules("BT-1"), {"rule": None, "match": None})
-		get_doc.assert_called_once_with("Bank Transaction", "BT-1")
+		self.assertNotIn("TR Mutabakat Kurali", [call.args[0] for call in get_doc.call_args_list])
 		permission.assert_called_once_with("TR Mutabakat Kurali", "read", doc="Gizli Kural")
 
 	def test_rules_match_only_the_unallocated_transaction_balance(self):
 		rule = MagicMock(bank_account=None, kural_adi="Kural", kural_tipi="keyword")
 		rule.match.return_value = {"name": "JV-1"}
-		bank_account = MagicMock(company="Firma", account="Bank - T")
+		bank_account = MagicMock(is_company_account=1, company="Firma", account="Bank - T")
 		transaction = MagicMock(
 			bank_account="BA-1",
 			description="EFT",
@@ -1038,6 +1042,18 @@ class TestMutabakatKurali(IntegrationTestCase):
 			with self.subTest(docstatus=docstatus, unallocated=unallocated):
 				transaction.docstatus, transaction.unallocated_amount = docstatus, unallocated
 				self.assertEqual(apply(), {"rule": None, "match": None})
+		rule.match.assert_not_called()
+
+		# A counterparty or incomplete account has no validated company/GL scope to filter targets by.
+		transaction.docstatus, transaction.unallocated_amount = 1, 600
+		for field, value in (("is_company_account", 0), ("company", None), ("account", None)):
+			with self.subTest(field=field):
+				original = getattr(bank_account, field)
+				setattr(bank_account, field, value)
+				self.assertEqual(apply(), {"rule": None, "match": None})
+				setattr(bank_account, field, original)
+		transaction.bank_account = None
+		self.assertEqual(apply(), {"rule": None, "match": None})
 		rule.match.assert_not_called()
 
 	def test_bank_reconciliation_roles_can_read_but_not_change_rules(self):
