@@ -738,6 +738,16 @@ class TestMutabakatKurali(IntegrationTestCase):
 				compiled.assert_not_called()
 		kural_module.validate_rule_constraints("regex", r"(?P<name>SINV-\d{4}-\d{5})\s+\w+", 0, 0)
 
+	def test_oversized_repeat_count_is_a_validation_error_not_a_crash(self):
+		for pattern in ("a{4294967296}", "(?:a){1,99999999999999999999}"):
+			with self.subTest(pattern=pattern):
+				with self.assertRaises(frappe.ValidationError):
+					kural_module.validate_rule_constraints("regex", pattern, 0, 0)
+				rule = frappe.get_doc(
+					{"doctype": "TR Mutabakat Kurali", "kural_tipi": "regex", "aciklama_desen": pattern}
+				)
+				self.assertIsNone(rule.match({"description": "a"}))
+
 	def test_polynomial_backtracking_is_cut_off_by_the_search_timeout(self):
 		import time
 

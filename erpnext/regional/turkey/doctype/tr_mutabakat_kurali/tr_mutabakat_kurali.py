@@ -623,7 +623,8 @@ def unsafe_regex_reason(pattern: str | None) -> str | None:
 		return _("Regex deseni {0} karakteri geçemez.").format(MAX_REGEX_LENGTH)
 	try:
 		parsed = sre_parse.parse(pattern)
-	except re.error as error:
+	# Repeat counts beyond MAXREPEAT raise OverflowError rather than re.error.
+	except (re.error, OverflowError) as error:
 		return _("Geçersiz regex deseni: {0}").format(str(error))
 	_variable, reason = _regex_risk(parsed)
 	if reason:
