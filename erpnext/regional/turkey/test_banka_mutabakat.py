@@ -729,6 +729,17 @@ class TestMutabakatKurali(IntegrationTestCase):
 		get_doc.assert_called_once_with("Bank Transaction", "BT-1")
 		permission.assert_called_once_with("TR Mutabakat Kurali", "read", doc="Gizli Kural")
 
+	def test_bank_reconciliation_roles_can_read_but_not_change_rules(self):
+		meta = frappe.get_meta("TR Mutabakat Kurali", cached=False)
+		for role in ("Accounts User", "Accounts Manager"):
+			rows = [row for row in meta.permissions if row.role == role and not row.permlevel]
+			with self.subTest(role=role):
+				self.assertEqual(len(rows), 1)
+				self.assertEqual(
+					{right: int(rows[0].get(right) or 0) for right in ("read", "write", "create", "delete")},
+					{"read": 1, "write": 0, "create": 0, "delete": 0},
+				)
+
 
 class TestMutabakatBankSide(IntegrationTestCase):
 	"""Journal Entry matching uses only the selected bank account's uncleared lines."""
