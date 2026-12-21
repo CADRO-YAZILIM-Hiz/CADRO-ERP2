@@ -71,7 +71,6 @@ jobs:
         env:
           DB: ${{ matrix.db }}
           SCENARIO: ${{ matrix.scenario }}
-          PREVIOUS: ${{ github.event.pull_request.base.sha }}
         run: bash scripts/cadro_ci.sh
 
   required:

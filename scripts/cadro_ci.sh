@@ -35,6 +35,9 @@ install_source() {
 }
 
 if [[ $SCENARIO == upgrade ]]; then
+  # The PR merge commit's first parent is the current base tip; the event's base.sha goes stale
+  # once the base branch advances and is absent from the shallow checkout.
+  PREVIOUS=$(git -C "$repo" rev-parse --verify HEAD^1)
   [[ $PREVIOUS =~ ^[0-9a-f]{40}$ ]]
   install_source "$PREVIOUS"
 else
