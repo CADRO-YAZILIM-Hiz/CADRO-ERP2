@@ -120,8 +120,9 @@ def get_personel_izin_ozeti(personel: str) -> dict:
 	"""Personelin izin ozetini dondur."""
 	if not frappe.has_permission("TR Personel", "read", doc=personel):
 		frappe.throw(_("Bu personelin izin özetini okumaya yetkiniz yok."), frappe.PermissionError)
-	yil_basi = str(today())[:4] + "-01-01"
-	yil_sonu = str(today())[:4] + "-12-31"
+	bugun = getdate(today())
+	yil_basi = bugun.replace(month=1, day=1)
+	yil_sonu = bugun.replace(month=12, day=31)
 
 	# Yillik izin kullanim
 	yillik = (
@@ -141,15 +142,9 @@ def get_personel_izin_ozeti(personel: str) -> dict:
 	)
 
 	# Diger izinler
-	diger = frappe.db.sql(
+	rows = frappe.db.sql(
 		"""
-		SELECT izin_tipi,
-			COALESCE(SUM(
-				DATEDIFF(
-					LEAST(bitis_tarihi, %s),
-					GREATEST(baslangic_tarihi, %s)
-				) + 1
-			), 0) as gun
+		SELECT izin_tipi, baslangic_tarihi, bitis_tarihi
 		FROM `tabTR Izin`
 		WHERE personel = %s
 			AND izin_tipi != 'Yillik Izin'
@@ -157,15 +152,19 @@ def get_personel_izin_ozeti(personel: str) -> dict:
 			AND baslangic_tarihi <= %s
 			AND bitis_tarihi >= %s
 			AND docstatus < 2
-		GROUP BY izin_tipi
 		""",
-		(yil_sonu, yil_basi, personel, yil_sonu, yil_basi),
+		(personel, yil_sonu, yil_basi),
 		as_dict=True,
 	)
+	diger = {}
+	for row in rows:
+		bas = max(getdate(row.baslangic_tarihi), yil_basi)
+		bit = min(getdate(row.bitis_tarihi), yil_sonu)
+		diger[row.izin_tipi] = diger.get(row.izin_tipi, 0) + date_diff(bit, bas) + 1
 
 	return {
 		"yillik_kullanilan": int(yillik),
-		"diger_izinler": [{"tip": d.izin_tipi, "gun": int(d.gun)} for d in diger],
+		"diger_izinler": [{"tip": tip, "gun": gun} for tip, gun in diger.items()],
 	}
 
 

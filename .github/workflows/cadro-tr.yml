@@ -1,0 +1,87 @@
+name: CADRO TR regression
+
+on:
+  pull_request:
+    branches: [tr-translation-complete]
+    types: [opened, synchronize, reopened, ready_for_review, edited]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cadro-tr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  gate-tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+      - name: Require nonempty gate self-tests
+        run: |
+          python - <<'PY'
+          import unittest
+          from scripts.test_cadro_ci_tests import TestCadroCI
+          suite = unittest.defaultTestLoader.loadTestsFromTestCase(TestCadroCI)
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          raise SystemExit(not result.testsRun or not result.wasSuccessful() or bool(result.skipped))
+          PY
+
+  regression:
+    name: ${{ matrix.db }} / ${{ matrix.scenario }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        db: [mariadb, postgres]
+        scenario: [clean, upgrade]
+    services:
+      database:
+        image: ${{ matrix.db == 'mariadb' && 'mariadb:11.8' || 'postgres:16' }}
+        env:
+          MARIADB_ROOT_PASSWORD: cadro-ci-only
+          POSTGRES_PASSWORD: cadro-ci-only
+        ports:
+          - ${{ matrix.db == 'mariadb' && '3306:3306' || '5432:5432' }}
+        options: >-
+          --health-cmd "${{ matrix.db == 'mariadb' && 'healthcheck.sh --connect --innodb_initialized' || 'pg_isready -U postgres' }}"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports: ['6379:6379']
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+      - name: Install native dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libmariadb-dev libcups2-dev libpq-dev pkg-config redis-tools
+      - name: Install, migrate twice and run Turkish regressions
+        env:
+          DB: ${{ matrix.db }}
+          SCENARIO: ${{ matrix.scenario }}
+          PREVIOUS: ${{ github.event.pull_request.base.sha }}
+        run: bash scripts/cadro_ci.sh
+
+  required:
+    name: CADRO TR required
+    runs-on: ubuntu-24.04
+    needs: [gate-tests, regression]
+    if: always()
+    steps:
+      - name: Require every job to succeed
+        env:
+          GATE: ${{ needs.gate-tests.result }}
+          REGRESSION: ${{ needs.regression.result }}
+        run: test "$GATE" = success && test "$REGRESSION" = success

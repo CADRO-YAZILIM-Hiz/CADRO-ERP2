@@ -249,6 +249,12 @@ def install_default_data_after_migrate():
 				f"Türkiye DocType yüklenemedi: {doctype}",
 			)
 	try:
+		from erpnext.regional.turkey.doctype.tr_bordro.tr_bordro import backfill_aktif_donem_anahtari
+
+		backfill_aktif_donem_anahtari()
+	except Exception:
+		frappe.log_error(frappe.get_traceback(), "TR Bordro dönem anahtarı doldurulamadı")
+	try:
 		install_banka_formatlari()
 	except Exception:
 		pass

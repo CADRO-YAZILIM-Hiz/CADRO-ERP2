@@ -5,6 +5,7 @@ from __future__ import annotations
 from unittest.mock import patch
 
 import frappe
+from frappe.model.document import Document
 from frappe.tests import IntegrationTestCase
 
 from erpnext.accounts.utils import get_fiscal_years
@@ -90,21 +91,227 @@ class TestBordroAccountingIntegration(IntegrationTestCase):
 				}
 			).insert(ignore_permissions=True)
 
-	def _make_bordro(self):
+	def _make_bordro(self, period="2027-03-15", *, name=None):
 		return frappe.get_doc(
 			{
 				"doctype": "TR Bordro",
 				"personel": self.personel.name,
-				"donem": "2027-03-15",
+				"donem": period,
 				"durum": "Taslak",
 				"calisma_gunu": 30,
 			}
-		).insert(ignore_permissions=True)
+		).insert(ignore_permissions=True, set_name=name)
+
+	def test_employee_lock_precedes_payroll_lock(self):
+		original = Document.check_if_latest
+		checks = []
+
+		def check(doc):
+			if doc.doctype == "TR Bordro":
+				lookup.assert_any_call("TR Personel", self.personel.name, "name", for_update=True)
+				checks.append(doc.name)
+			return original(doc)
+
+		with (
+			patch.object(frappe.db, "get_value", wraps=frappe.db.get_value) as lookup,
+			patch.object(Document, "check_if_latest", check),
+		):
+			payroll = self._make_bordro()
+			lookup.reset_mock()
+			payroll.save()
+			lookup.reset_mock()
+			payroll.submit()
+		self.assertEqual(len(checks), 3)
+
+	def test_legacy_name_does_not_control_monthly_uniqueness(self):
+		legacy_name = f"BORDRO-{self.personel.name}-2027-04"
+		march = self._make_bordro(name=legacy_name).submit()
+		march.reload()
+		self.assertEqual(march.name, legacy_name)
+		journal = march.journal_entry
+		count = frappe.db.count("Journal Entry", {"company": self.company})
+		with self.assertRaisesRegex(frappe.ValidationError, "aktif bordro"):
+			self._make_bordro("2027-03-31").submit()
+		self.assertEqual(frappe.db.count("Journal Entry", {"company": self.company}), count)
+		april = self._make_bordro("2027-04-01")
+		self.assertNotEqual(april.name, legacy_name)
+		april.donem = "2027-03-01"
+		with self.assertRaisesRegex(frappe.ValidationError, "aktif bordro"):
+			april.save()
+		april.reload()
+		april.submit()
+		april.reload()
+		march.reload()
+		self.assertEqual(march.journal_entry, journal)
+		self.assertEqual(frappe.db.get_value("Journal Entry", journal, "docstatus"), 1)
+		self.assertTrue(april.journal_entry)
+		self.assertNotEqual(april.journal_entry, journal)
+
+	def test_cancelled_payroll_can_be_replaced(self):
+		original = self._make_bordro().submit()
+		original.reload()
+		self.assertEqual(original.aktif_donem_anahtari, f"{self.personel.name}|2027-03")
+		original.db_set("cancellation_reason", "Dönem düzeltmesi")
+		original.cancel()
+		self.assertIsNone(frappe.db.get_value("TR Bordro", original.name, "aktif_donem_anahtari"))
+		replacement = self._make_bordro().submit()
+		self.assertNotEqual(original.name, replacement.name)
+		self.assertEqual(frappe.db.get_value("Journal Entry", original.journal_entry, "docstatus"), 2)
 
 	def test_bordro_calculates_and_has_no_duplicate_before_submit(self):
 		bordro = self._make_bordro()
 		self.assertGreater(bordro.net_ucret, 0)
 		self.assertFalse(bordro.journal_entry)
+
+	@patch("erpnext.regional.turkey.doctype.tr_izin.tr_izin.today", return_value="2027-03-01")
+	def test_copied_payroll_posts_its_own_journal(self, _today):
+		self._insert_march_leave()
+		original = self._make_bordro()
+		original.odeme_tarihi = "2027-03-31"
+		original.submit()
+		original.db_set("durum", "Ödendi")
+		original.reload()
+		self.assertEqual(original.calisma_gunu, 27)
+		self.assertEqual(original.name, f"BORDRO-{original.personel}-2027-03")
+		self.assertTrue(original.journal_entry)
+		duplicate = frappe.copy_doc(original, ignore_no_copy=False)
+		self.assertFalse(duplicate.journal_entry)
+		self.assertFalse(duplicate.approved_by)
+		self.assertFalse(duplicate.approved_at)
+		self.assertFalse(duplicate.odeme_tarihi)
+		duplicate.donem = "2027-04-15"
+		duplicate.insert()
+		self.assertEqual(duplicate.durum, "Taslak")
+		self.assertEqual(duplicate.calisma_gunu, 30)
+		self.assertEqual(duplicate.ucretsiz_izin_gunu, 0)
+		self.assertEqual(duplicate.sgk_matrah, 30000)
+		self.assertEqual(duplicate.name, f"BORDRO-{original.personel}-2027-04")
+		duplicate.submit()
+		duplicate.reload()
+		self.assertTrue(duplicate.journal_entry)
+		self.assertNotEqual(duplicate.journal_entry, original.journal_entry)
+		journal = frappe.get_doc("Journal Entry", duplicate.journal_entry)
+		self.assertEqual(str(journal.posting_date), "2027-04-15")
+		self.assertEqual(journal.total_debit, duplicate.isveren_maliyeti)
+		self.assertEqual(frappe.db.get_value("Journal Entry", original.journal_entry, "docstatus"), 1)
+
+	def test_database_rejects_second_active_payroll_when_app_check_is_missed(self):
+		self._make_bordro()
+		# Simulates a concurrent transaction whose snapshot predates the first commit.
+		with patch("erpnext.regional.turkey.doctype.tr_bordro.tr_bordro.TRBordro._validate_monthly_payroll"):
+			frappe.db.savepoint("duplicate_payroll")
+			with self.assertRaises(frappe.UniqueValidationError):
+				self._make_bordro("2027-03-31")
+			frappe.db.rollback(save_point="duplicate_payroll")
+		self.assertEqual(frappe.db.count("TR Bordro", {"personel": self.personel.name}), 1)
+
+	def _make_legacy_journal(self, bordro, journal_entry, *, accounts=True):
+		if accounts:
+			frappe.db.set_value(
+				"Journal Entry Account",
+				{"parent": journal_entry},
+				{"reference_type": "TR Bordro", "reference_name": bordro.name},
+			)
+		frappe.db.set_value(
+			"GL Entry",
+			{"voucher_no": journal_entry},
+			{"against_voucher_type": "TR Bordro", "against_voucher": bordro.name},
+		)
+
+	def test_legacy_journal_cancel_ignores_only_its_ledger_rows(self):
+		bordro = self._make_bordro().submit()
+		bordro.reload()
+		self._make_legacy_journal(bordro, bordro.journal_entry)
+		bordro.db_set("cancellation_reason", "Eski fiş iptali")
+		bordro.cancel()
+		self.assertFalse(bordro.flags.ignore_links)
+		self.assertEqual(bordro.ignore_linked_doctypes, ("GL Entry", "Payment Ledger Entry"))
+		self.assertEqual(frappe.db.get_value("TR Bordro", bordro.name, "docstatus"), 2)
+		self.assertEqual(frappe.db.get_value("Journal Entry", bordro.journal_entry, "docstatus"), 2)
+
+	def test_active_legacy_reference_still_blocks_cancel_atomically(self):
+		bordro = self._make_bordro().submit()
+		bordro.reload()
+		other = frappe.copy_doc(frappe.get_doc("Journal Entry", bordro.journal_entry))
+		other.insert(ignore_permissions=True)
+		other.submit()
+		self._make_legacy_journal(bordro, bordro.journal_entry)
+		self._make_legacy_journal(bordro, other.name)
+		bordro.db_set("cancellation_reason", "Bağlı fiş kontrolü")
+		bordro.reload()
+		frappe.db.savepoint("blocked_cancel")
+		with self.assertRaises(frappe.LinkExistsError):
+			bordro.cancel()
+		frappe.db.rollback(save_point="blocked_cancel")
+		self.assertEqual(frappe.db.get_value("TR Bordro", bordro.name, "docstatus"), 1)
+		self.assertEqual(frappe.db.get_value("Journal Entry", bordro.journal_entry, "docstatus"), 1)
+		self.assertEqual(frappe.db.get_value("Journal Entry", other.name, "docstatus"), 1)
+
+	def test_other_vouchers_ledger_reference_blocks_legacy_cancel(self):
+		bordro = self._make_bordro().submit()
+		bordro.reload()
+		other = frappe.copy_doc(frappe.get_doc("Journal Entry", bordro.journal_entry))
+		other.insert(ignore_permissions=True)
+		other.submit()
+		self._make_legacy_journal(bordro, bordro.journal_entry)
+		self._make_legacy_journal(bordro, other.name, accounts=False)
+		bordro.db_set("cancellation_reason", "Defter bağlantı kontrolü")
+		bordro.reload()
+		frappe.db.savepoint("ledger_blocked_cancel")
+		with self.assertRaisesRegex(frappe.LinkExistsError, other.name):
+			bordro.cancel()
+		frappe.db.rollback(save_point="ledger_blocked_cancel")
+		self.assertEqual(frappe.db.get_value("TR Bordro", bordro.name, "docstatus"), 1)
+		self.assertEqual(frappe.db.get_value("Journal Entry", bordro.journal_entry, "docstatus"), 1)
+
+	def test_same_numbered_other_voucher_type_blocks_legacy_cancel(self):
+		bordro = self._make_bordro().submit()
+		bordro.reload()
+		other = frappe.copy_doc(frappe.get_doc("Journal Entry", bordro.journal_entry))
+		other.insert(ignore_permissions=True)
+		other.submit()
+		self._make_legacy_journal(bordro, bordro.journal_entry)
+		frappe.db.set_value(
+			"GL Entry",
+			{"voucher_no": other.name},
+			{
+				"voucher_type": "Payment Entry",
+				"voucher_no": bordro.journal_entry,
+				"against_voucher_type": "TR Bordro",
+				"against_voucher": bordro.name,
+			},
+		)
+		bordro.db_set("cancellation_reason", "Belge türü kontrolü")
+		bordro.reload()
+		frappe.db.savepoint("voucher_type_blocked_cancel")
+		with self.assertRaisesRegex(frappe.LinkExistsError, bordro.journal_entry):
+			bordro.cancel()
+		frappe.db.rollback(save_point="voucher_type_blocked_cancel")
+		self.assertEqual(frappe.db.get_value("TR Bordro", bordro.name, "docstatus"), 1)
+
+	def test_other_payrolls_ledger_rows_do_not_block_legacy_cancel(self):
+		bordro = self._make_bordro().submit()
+		bordro.reload()
+		april = self._make_bordro("2027-04-15").submit()
+		april.reload()
+		frappe.db.set_value(
+			"GL Entry",
+			{"voucher_no": april.journal_entry},
+			{"voucher_type": "TR Bordro", "voucher_no": april.name},
+		)
+		self._make_legacy_journal(bordro, bordro.journal_entry)
+		bordro.db_set("cancellation_reason", "İlgisiz defter kontrolü")
+		bordro.reload()
+		bordro.cancel()
+		self.assertEqual(frappe.db.get_value("TR Bordro", bordro.name, "docstatus"), 2)
+
+	def test_discarded_draft_releases_period(self):
+		draft = self._make_bordro()
+		draft.discard()
+		self.assertEqual(frappe.db.get_value("TR Bordro", draft.name, "docstatus"), 2)
+		self.assertIsNone(frappe.db.get_value("TR Bordro", draft.name, "aktif_donem_anahtari"))
+		replacement = self._make_bordro()
+		self.assertEqual(replacement.aktif_donem_anahtari, f"{self.personel.name}|2027-03")
 
 	def test_bordro_rejects_personel_without_read_permission(self):
 		from erpnext.regional.turkey.doctype.tr_bordro.tr_bordro import validate_bordro_personel_access
@@ -112,8 +319,7 @@ class TestBordroAccountingIntegration(IntegrationTestCase):
 		with self.assertRaises(frappe.PermissionError):
 			validate_bordro_personel_access(self.personel.name, False)
 
-	@patch("erpnext.regional.turkey.doctype.tr_izin.tr_izin.today", return_value="2027-03-01")
-	def test_approved_unpaid_leave_reduces_payroll_days(self, _today):
+	def _insert_march_leave(self):
 		frappe.get_doc(
 			{
 				"doctype": "TR Izin",
@@ -124,6 +330,10 @@ class TestBordroAccountingIntegration(IntegrationTestCase):
 				"bitis_tarihi": "2027-03-12",
 			}
 		).insert(ignore_permissions=True)
+
+	@patch("erpnext.regional.turkey.doctype.tr_izin.tr_izin.today", return_value="2027-03-01")
+	def test_approved_unpaid_leave_reduces_payroll_days(self, _today):
+		self._insert_march_leave()
 		bordro = self._make_bordro()
 		self.assertEqual(bordro.calisma_gunu, 27)
 		self.assertEqual(bordro.ucretsiz_izin_gunu, 3)
@@ -152,22 +362,38 @@ class TestBordroAccountingIntegration(IntegrationTestCase):
 		self.assertTrue(bordro.journal_entry)
 		self.assertEqual(bordro.approved_by, frappe.session.user)
 		self.assertIsNotNone(bordro.approved_at)
+		approved_at = bordro.approved_at
 		journal_entry_name = bordro.journal_entry
-		self.assertEqual(frappe.db.get_value("Journal Entry", journal_entry_name, "docstatus"), 1)
-		self.assertEqual(
-			frappe.db.count(
-				"Journal Entry Account",
-				{"reference_type": "TR Bordro", "reference_name": bordro.name},
-			),
-			8,
-		)
+		je = frappe.get_doc("Journal Entry", journal_entry_name)
+		self.assertEqual(je.docstatus, 1)
+		self.assertIn(f"TR Bordro: {bordro.name}", je.user_remark)
+		self.assertEqual(len(je.accounts), 8)
+		self.assertEqual(je.total_debit, bordro.isveren_maliyeti)
+		self.assertEqual(je.total_debit, je.total_credit)
+		for row in je.accounts:
+			self.assertFalse(row.reference_type)
+			self.assertFalse(row.reference_name)
 
+		bordro.journal_entry = None  # A stale document must not bypass the persisted link.
 		with self.assertRaises(frappe.ValidationError):
 			bordro.run_method("on_submit")
+		bordro.cancellation_reason = "Eksik fiş bağlantısı"
+		with self.assertRaises(frappe.ValidationError):
+			bordro.on_cancel()
+		self.assertEqual(frappe.db.get_value("Journal Entry", journal_entry_name, "docstatus"), 1)
 
 		bordro.reload()
+		self.assertEqual(bordro.approved_at, approved_at)
+		self.assertEqual(bordro.journal_entry, journal_entry_name)
+		self.assertEqual(
+			frappe.db.count("Journal Entry", {"company": self.company, "user_remark": je.user_remark}), 1
+		)
 		bordro.db_set("cancellation_reason", "Faz 9 reversal testi")
 		bordro.cancel()
+		self.assertFalse(bordro.flags.ignore_links)
+		bordro.reload()
+		self.assertEqual(bordro.docstatus, 2)
+		self.assertEqual(bordro.journal_entry, journal_entry_name)
 		self.assertEqual(frappe.db.get_value("Journal Entry", journal_entry_name, "docstatus"), 2)
 
 	def test_second_approval_requires_different_system_manager(self):

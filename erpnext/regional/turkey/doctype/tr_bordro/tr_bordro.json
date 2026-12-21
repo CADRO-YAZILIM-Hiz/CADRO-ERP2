@@ -1,7 +1,6 @@
 {
  "actions": [],
  "allow_import": 1,
- "autoname": "format:BORDRO-{personel}-{YYYY}-{MM}",
  "creation": "2026-11-29 00:00:00.000000",
  "description": "Türk bordro (maaş) hesaplaması. Brüt ücretten SGK, işsizlik, gelir vergisi, damga vergisi kesintilerini hesaplar.",
  "doctype": "DocType",
@@ -39,7 +38,8 @@
     "second_approved_by",
     "second_approved_at",
     "cancellation_reason",
-    "journal_entry"
+    "journal_entry",
+    "aktif_donem_anahtari"
  ],
  "fields": [
   {
@@ -64,6 +64,7 @@
    "fieldtype": "Select",
    "in_list_view": 1,
    "label": "Durum",
+  "no_copy": 1,
    "options": "Taslak\nOnaylandı\nÖdendi\nİptal"
   },
   {
@@ -86,7 +87,8 @@
   {
    "fieldname": "odeme_tarihi",
    "fieldtype": "Date",
-   "label": "Ödeme Tarihi"
+  "label": "Ödeme Tarihi",
+  "no_copy": 1
   },
   {
    "fieldname": "section_break_bordro",
@@ -189,6 +191,7 @@
      "fieldname": "approved_by",
      "fieldtype": "Link",
      "label": "Onaylayan",
+    "no_copy": 1,
      "options": "User",
      "read_only": 1
     },
@@ -196,12 +199,14 @@
      "fieldname": "approved_at",
      "fieldtype": "Datetime",
      "label": "Onay Zamanı",
+    "no_copy": 1,
      "read_only": 1
     },
     {
      "fieldname": "second_approved_by",
      "fieldtype": "Link",
      "label": "İkinci Onaylayan",
+    "no_copy": 1,
      "options": "User",
      "read_only": 1
     },
@@ -209,21 +214,34 @@
      "fieldname": "second_approved_at",
      "fieldtype": "Datetime",
      "label": "İkinci Onay Zamanı",
+    "no_copy": 1,
      "read_only": 1
     },
     {
      "allow_on_submit": 1,
      "fieldname": "cancellation_reason",
      "fieldtype": "Small Text",
-     "label": "İptal Nedeni"
+    "label": "İptal Nedeni",
+    "no_copy": 1
     },
   {
    "fieldname": "journal_entry",
    "fieldtype": "Link",
    "hidden": 1,
    "label": "Muhasebe Kaydı",
+  "no_copy": 1,
    "options": "Journal Entry",
    "read_only": 1
+  },
+  {
+   "fieldname": "aktif_donem_anahtari",
+   "fieldtype": "Data",
+   "hidden": 1,
+   "label": "Aktif Dönem Anahtarı",
+   "length": 160,
+   "no_copy": 1,
+   "read_only": 1,
+   "unique": 1
   }
  ],
  "index_web_pages_for_search": 0,
