@@ -9,6 +9,7 @@ Regex, anahtar kelime, IBAN veya tam tutar eslestirme destekler.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 from itertools import combinations
 from typing import TYPE_CHECKING
 
@@ -16,6 +17,31 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 from frappe.utils import add_days, flt, getdate
+
+try:
+	from re import _constants as sre_constants
+	from re import _parser as sre_parse
+except ImportError:  # Python < 3.11
+	import sre_constants
+	import sre_parse
+
+MAX_REGEX_LENGTH = 256
+MAX_REGEX_INPUT = 500
+MAX_VARIABLE_REPEATS = 2
+CANDIDATE_PAGE_SIZE = 100
+_REPEAT_OPS = {
+	sre_constants.MAX_REPEAT,
+	sre_constants.MIN_REPEAT,
+	*filter(None, [getattr(sre_constants, "POSSESSIVE_REPEAT", None)]),
+}
+_FORBIDDEN_OPS = {
+	sre_constants.GROUPREF,
+	sre_constants.GROUPREF_EXISTS,
+	sre_constants.ASSERT,
+	sre_constants.ASSERT_NOT,
+}
+# Python 3.11+ only; None never equals a parser opcode.
+_ATOMIC_GROUP = getattr(sre_constants, "ATOMIC_GROUP", None)
 
 
 def find_multi_transaction_match(
@@ -106,8 +132,11 @@ class TRMutabakatKurali(Document):
 		return None
 
 	def _match_regex(self, bt: dict, aciklama: str) -> dict | None:
+		# Rules saved before structural validation must not reach the backtracking engine.
+		if unsafe_regex_reason(self.aciklama_desen):
+			return None
 		pattern = re.compile(self.aciklama_desen)
-		match = pattern.search(aciklama)
+		match = pattern.search(aciklama, 0, MAX_REGEX_INPUT)
 		if not match:
 			return None
 		match_dict = match.groupdict()
@@ -168,15 +197,16 @@ class TRMutabakatKurali(Document):
 		if company and frappe.get_meta(self.hedef_doctype).has_field("company"):
 			if getattr(doc, "company", None) != company:
 				return None
-		total = get_target_document_amount(
-			self.hedef_doctype,
-			{
-				"grand_total": getattr(doc, "grand_total", 0),
-				"paid_amount": getattr(doc, "paid_amount", 0),
-				"base_paid_amount": getattr(doc, "base_paid_amount", 0),
-				"total_debit": getattr(doc, "total_debit", 0),
-			},
-		)
+		incoming = None
+		if self.hedef_doctype == "Payment Entry":
+			side = get_payment_entry_side(bt)
+			if not side or any(
+				(doc.get(field) not in value[1]) if isinstance(value, list) else doc.get(field) != value
+				for field, value in side[0].items()
+			):
+				return None
+			incoming = side[1] == "received"
+		total = get_target_document_amount(self.hedef_doctype, doc.as_dict(), incoming=incoming)
 		posting_date = getattr(doc, "posting_date", getattr(doc, "transaction_date", None))
 		amount = flt(bt.get("deposit", 0) or -flt(bt.get("withdrawal", 0)))
 		if abs(total - abs(amount)) > (self.tutar_tolerans if self.tutar_tolerans > 0 else 0.01):
@@ -197,24 +227,19 @@ class TRMutabakatKurali(Document):
 		company = bt.get("company")
 		if company and meta.has_field("company"):
 			filters["company"] = company
+		amount_range = ["between", [abs(amount) - self.tutar_tolerans, abs(amount) + self.tutar_tolerans]]
+		incoming = None
 		if self.hedef_doctype == "Payment Entry":
-			amount_field = (
-				"paid_amount_after_tax" if meta.has_field("paid_amount_after_tax") else "paid_amount"
-			)
-			filters[amount_field] = [
-				"between",
-				[abs(amount) - self.tutar_tolerans, abs(amount) + self.tutar_tolerans],
-			]
+			side = get_payment_entry_side(bt)
+			if not side:
+				return None
+			filters.update(side[0])
+			filters[f"{side[1]}_amount_after_tax"] = amount_range
+			incoming = side[1] == "received"
 		elif meta.has_field("grand_total"):
-			filters["grand_total"] = [
-				"between",
-				[abs(amount) - self.tutar_tolerans, abs(amount) + self.tutar_tolerans],
-			]
+			filters["grand_total"] = amount_range
 		elif meta.has_field("total_debit"):
-			filters["total_debit"] = [
-				"between",
-				[abs(amount) - self.tutar_tolerans, abs(amount) + self.tutar_tolerans],
-			]
+			filters["total_debit"] = amount_range
 		if self.tarih_tolerans_gun > 0 and bt.get("date") and meta.has_field("posting_date"):
 			bt_date = getdate(bt["date"])
 			filters["posting_date"] = [
@@ -224,30 +249,52 @@ class TRMutabakatKurali(Document):
 					add_days(bt_date, self.tarih_tolerans_gun).isoformat(),
 				],
 			]
-		docs = frappe.db.get_all(self.hedef_doctype, filters=filters, fields=["name"])
-		permitted = []
-		for row in docs:
-			doc = frappe.get_doc(self.hedef_doctype, row.name)
-			if doc.has_permission("read"):
-				permitted.append(doc)
-		if len(permitted) == 1:
-			total = get_target_document_amount(
-				self.hedef_doctype,
-				{
-					"grand_total": getattr(permitted[0], "grand_total", 0),
-					"paid_amount_after_tax": getattr(permitted[0], "paid_amount_after_tax", 0),
-					"paid_amount": getattr(permitted[0], "paid_amount", 0),
-					"base_paid_amount": getattr(permitted[0], "base_paid_amount", 0),
-					"total_debit": getattr(permitted[0], "total_debit", 0),
-				},
-			)
-			return {
-				"doctype": self.hedef_doctype,
-				"name": permitted[0].name,
-				"grand_total": total,
-				"match_type": "keyword_amount",
-			}
+		match = None
+		for name in _candidate_names(self.hedef_doctype, filters):
+			if not frappe.has_permission(self.hedef_doctype, "read", doc=name):
+				continue
+			if match:
+				return None
+			match = name
+		if not match:
+			return None
+		doc = frappe.get_doc(self.hedef_doctype, match)
+		return {
+			"doctype": self.hedef_doctype,
+			"name": doc.name,
+			"grand_total": get_target_document_amount(self.hedef_doctype, doc.as_dict(), incoming=incoming),
+			"match_type": "keyword_amount",
+		}
+
+
+def _candidate_names(doctype: str, filters: dict) -> Iterator[str]:
+	"""Yield every candidate page by page so permission checks are never cut off by a limit."""
+	start = 0
+	while True:
+		names = frappe.get_all(
+			doctype,
+			filters=filters,
+			pluck="name",
+			order_by="name asc",
+			limit_start=start,
+			limit_page_length=CANDIDATE_PAGE_SIZE,
+		)
+		yield from names
+		if len(names) < CANDIDATE_PAGE_SIZE:
+			return
+		start += CANDIDATE_PAGE_SIZE
+
+
+def get_payment_entry_side(bt: dict) -> tuple[dict, str] | None:
+	"""Return Payment Entry filters for the transaction's bank-account side and its amount prefix."""
+	account = bt.get("bank_gl_account")
+	if not account:
 		return None
+	if flt(bt.get("deposit")) > 0:
+		return {"payment_type": ["in", ["Receive", "Internal Transfer"]], "paid_to": account}, "received"
+	if flt(bt.get("withdrawal")) > 0:
+		return {"payment_type": ["in", ["Pay", "Internal Transfer"]], "paid_from": account}, "paid"
+	return None
 
 
 def validate_counterparty_permission(
@@ -259,16 +306,14 @@ def validate_counterparty_permission(
 	)
 
 
-def get_target_document_amount(doctype: str, document: dict) -> float:
-	"""Return the reconciliation amount field for supported target doctypes."""
+def get_target_document_amount(doctype: str, document: dict, *, incoming: bool | None = None) -> float:
+	"""Return the reconciliation amount; Payment Entry uses only the bank-account side."""
 	if doctype in ("Sales Invoice", "Purchase Invoice"):
 		return flt(document.get("grand_total"))
 	if doctype == "Payment Entry":
-		return flt(
-			document.get("paid_amount_after_tax")
-			or document.get("paid_amount")
-			or document.get("base_paid_amount")
-		)
+		if incoming is None:
+			return 0.0
+		return flt(document.get("received_amount_after_tax" if incoming else "paid_amount_after_tax"))
 	if doctype == "Journal Entry":
 		return flt(document.get("total_debit"))
 	return 0.0
@@ -292,173 +337,84 @@ def validate_target_document_permission(doctype: str, has_read_permission: bool)
 	return bool(doctype and has_read_permission)
 
 
+def _regex_risk(parsed) -> tuple[bool, str | None]:
+	"""Return (can repeat or vary in width, unsafe reason) for a parsed sub-pattern."""
+	variable = False
+	for op, av in parsed:
+		if op in _FORBIDDEN_OPS:
+			return True, _("Geri referans ve bakış (lookaround) ifadeleri desteklenmez.")
+		if op in _REPEAT_OPS:
+			low, high, item = av
+			inner_variable, reason = _regex_risk(item)
+			if reason:
+				return True, reason
+			if inner_variable and high > 1:
+				return True, _("İç içe veya değişken uzunluklu tekrarlar desteklenmez.")
+			variable = variable or low != high or inner_variable
+		elif op == sre_constants.SUBPATTERN:
+			inner_variable, reason = _regex_risk(av[-1])
+			if reason:
+				return True, reason
+			variable = variable or inner_variable
+		elif op == sre_constants.BRANCH:
+			for branch in av[1]:
+				inner_variable, reason = _regex_risk(branch)
+				if reason:
+					return True, reason
+			variable = True
+		elif op == _ATOMIC_GROUP:
+			inner_variable, reason = _regex_risk(av)
+			if reason:
+				return True, reason
+			variable = variable or inner_variable
+	return variable, None
+
+
+def unsafe_regex_reason(pattern: str | None) -> str | None:
+	"""Return why a rule pattern may backtrack catastrophically, or None for an accepted pattern.
+
+	Accepted patterns have no back-references or lookarounds, never repeat a group that itself
+	repeats or alternates, and contain at most two unbounded/variable repeats overall.
+	"""
+	pattern = pattern or ""
+	if len(pattern) > MAX_REGEX_LENGTH:
+		return _("Regex deseni {0} karakteri geçemez.").format(MAX_REGEX_LENGTH)
+	try:
+		parsed = sre_parse.parse(pattern)
+	except re.error as error:
+		return _("Geçersiz regex deseni: {0}").format(str(error))
+	_variable, reason = _regex_risk(parsed)
+	if reason:
+		return reason
+	if _count_variable_repeats(parsed) > MAX_VARIABLE_REPEATS:
+		return _("Regex deseninde en fazla {0} değişken uzunluklu tekrar kullanılabilir.").format(
+			MAX_VARIABLE_REPEATS
+		)
+	return None
+
+
+def _count_variable_repeats(parsed) -> int:
+	count = 0
+	for op, av in parsed:
+		if op in _REPEAT_OPS:
+			count += (av[0] != av[1]) + _count_variable_repeats(av[2])
+		elif op == sre_constants.SUBPATTERN:
+			count += _count_variable_repeats(av[-1])
+		elif op == _ATOMIC_GROUP:
+			count += _count_variable_repeats(av)
+		elif op == sre_constants.BRANCH:
+			count += sum(_count_variable_repeats(branch) for branch in av[1])
+	return count
+
+
 def validate_rule_constraints(
 	rule_type: str, pattern: str | None, amount_tolerance: float, date_tolerance: int
 ) -> None:
 	"""Validate untrusted rule inputs before they can reach matching logic."""
 	if amount_tolerance < 0 or date_tolerance < 0:
 		raise frappe.ValidationError(_("Tutar ve tarih toleransları negatif olamaz."))
-	if rule_type == "regex":
-		if len(pattern or "") > 256:
-			raise frappe.ValidationError(_("Regex deseni 256 karakteri geçemez."))
-		try:
-			re.compile(pattern or "")
-			dangerous_repetition = re.search(
-				r"\([^)]*(?:[+*]|\{[0-9]+,?[0-9]*\})[^)]*\)(?:[+*]|\{[0-9]+,?[0-9]*\})", pattern or ""
-			)
-			brace_nested = re.search(
-				r"[+*]?\([^)]*\{[0-9]+,?[0-9]*\}[^)]*\)(?:[+*]|\{[0-9]+,?[0-9]*\})", pattern or ""
-			)
-			if dangerous_repetition or brace_nested:
-				raise frappe.ValidationError(_("Regex deseni tehlikeli tekrar kombinasyonu içeriyor."))
-		except re.error as error:
-			raise frappe.ValidationError(_("Geçersiz regex deseni: {0}").format(str(error))) from error
-
-	def _match_regex(self, bt: dict, aciklama: str) -> dict | None:
-		"""Regex ile belge numarası çıkar."""
-		pattern = re.compile(self.aciklama_desen)
-		match = pattern.search(aciklama)
-		if not match:
-			return None
-
-		match_dict = match.groupdict()
-		name = match_dict.get("name", match.group(1) if match.groups() else None)
-		if not name:
-			return None
-
-		return self._find_document(name, bt)
-
-	def _match_keyword(self, bt: dict, aciklama: str) -> dict | None:
-		"""Anahtar kelime ile eşleştir."""
-		keywords = [k.strip().upper() for k in self.aciklama_desen.split(",") if k.strip()]
-		aciklama_upper = aciklama.upper()
-
-		for kw in keywords:
-			if kw in aciklama_upper:
-				if self.hedef_doctype:
-					return self._find_by_party_amount(bt)
-				return {"matched_keyword": kw, "description": aciklama}
-
-		return None
-
-	def _match_iban(self, bt: dict) -> dict | None:
-		"""IBAN ile karşı tarafı bul."""
-		iban = bt.get("iban", "")
-		if not iban:
-			return None
-
-		# Bank Account'tan IBAN'a göre karşı taraf bul
-		bank_account = frappe.db.get_value("Bank Account", {"iban": iban}, ["party_type", "party"])
-		if bank_account and bank_account[0]:
-			return {
-				"party_type": bank_account[0],
-				"party": bank_account[1],
-				"match_type": "iban",
-			}
-		return None
-
-	def _match_amount_exact(self, bt: dict) -> dict | None:
-		"""Tam tutar eşleştirme."""
-		amount = flt(bt.get("deposit", 0) or -flt(bt.get("withdrawal", 0)))
-		if not amount:
-			return None
-
-		return self._find_by_party_amount(bt)
-
-	def _find_document(self, name: str, bt: dict) -> dict | None:
-		"""Belirtilen belgeyi permission ve tenant scope ile bul."""
-		if not self.hedef_doctype:
-			return {"matched_name": name}
-		if not frappe.db.exists(self.hedef_doctype, name):
-			return None
-
-		doc = frappe.get_doc(self.hedef_doctype, name)
-		if not doc.has_permission("read"):
-			return None
-		if doc.docstatus != 1:
-			return None
-
-		company = bt.get("company")
-		if company and frappe.get_meta(self.hedef_doctype).has_field("company"):
-			if getattr(doc, "company", None) != company:
-				return None
-
-		total = flt(getattr(doc, "grand_total", getattr(doc, "total_debit", 0)))
-		posting_date = getattr(doc, "posting_date", getattr(doc, "transaction_date", None))
-		amount = flt(bt.get("deposit", 0) or -flt(bt.get("withdrawal", 0)))
-		if self.tutar_tolerans > 0:
-			if abs(total - abs(amount)) > self.tutar_tolerans:
-				return None
-		elif abs(total - abs(amount)) > 0.01:
-			return None
-
-		if self.tarih_tolerans_gun > 0 and bt.get("date") and posting_date:
-			doc_date = getdate(posting_date)
-			bt_date = getdate(bt["date"])
-			if abs((doc_date - bt_date).days) > self.tarih_tolerans_gun:
-				return None
-
-		return {
-			"doctype": self.hedef_doctype,
-			"name": doc.name,
-			"grand_total": total,
-			"match_type": "regex",
-		}
-
-	def _find_by_party_amount(self, bt: dict) -> dict | None:
-		"""Tutar ve tarihe göre kullanıcıya görünür belge ara."""
-		if not self.hedef_doctype:
-			return {"match_type": "keyword"}
-
-		amount = flt(bt.get("deposit", 0) or -flt(bt.get("withdrawal", 0)))
-		if not amount:
-			return None
-
-		filters = {"docstatus": 1}
-		meta = frappe.get_meta(self.hedef_doctype)
-		company = bt.get("company")
-		if company and meta.has_field("company"):
-			filters["company"] = company
-
-		if meta.has_field("grand_total"):
-			filters["grand_total"] = [
-				"between",
-				[abs(amount) - self.tutar_tolerans, abs(amount) + self.tutar_tolerans],
-			]
-		elif meta.has_field("total_debit"):
-			filters["total_debit"] = [
-				"between",
-				[abs(amount) - self.tutar_tolerans, abs(amount) + self.tutar_tolerans],
-			]
-
-		if self.tarih_tolerans_gun > 0 and bt.get("date"):
-			bt_date = getdate(bt["date"])
-			if meta.has_field("posting_date"):
-				filters["posting_date"] = [
-					"between",
-					[
-						add_days(bt_date, -self.tarih_tolerans_gun).isoformat(),
-						add_days(bt_date, self.tarih_tolerans_gun).isoformat(),
-					],
-				]
-
-		docs = frappe.db.get_all(self.hedef_doctype, filters=filters, fields=["name"], limit=5)
-		permitted = []
-		for row in docs:
-			doc = frappe.get_doc(self.hedef_doctype, row.name)
-			if doc.has_permission("read"):
-				permitted.append(doc)
-
-		if len(permitted) == 1:
-			total = flt(getattr(permitted[0], "grand_total", getattr(permitted[0], "total_debit", 0)))
-			return {
-				"doctype": self.hedef_doctype,
-				"name": permitted[0].name,
-				"grand_total": total,
-				"match_type": "keyword_amount",
-			}
-
-		return None
+	if rule_type == "regex" and (reason := unsafe_regex_reason(pattern)):
+		raise frappe.ValidationError(reason)
 
 
 @frappe.whitelist()
@@ -475,10 +431,12 @@ def apply_matching_rules(docname: str) -> dict:
 	bt = frappe.get_doc("Bank Transaction", docname)
 	bt.check_permission("read")
 	company = None
+	bank_gl_account = None
 	if bt.bank_account:
 		bank_account = frappe.get_doc("Bank Account", bt.bank_account)
 		bank_account.check_permission("read")
 		company = getattr(bank_account, "company", None)
+		bank_gl_account = bank_account.account
 
 	transaction = {
 		"description": bt.description or "",
@@ -489,6 +447,7 @@ def apply_matching_rules(docname: str) -> dict:
 		"iban": bt.bank_party_iban or "",
 		"bank_party_name": bt.bank_party_name or "",
 		"company": company,
+		"bank_gl_account": bank_gl_account,
 	}
 
 	rules = frappe.db.get_all(

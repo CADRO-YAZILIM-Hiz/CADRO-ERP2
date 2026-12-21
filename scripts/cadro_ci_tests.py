@@ -23,6 +23,7 @@ MODULES = tuple(
 		"kdv_iade_doctype",
 		"stopaj_integration",
 		"mevzuat",
+		"banka_mutabakat",
 	)
 )
 

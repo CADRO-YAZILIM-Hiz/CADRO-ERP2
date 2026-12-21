@@ -463,10 +463,101 @@ class TestMutabakatKurali(IntegrationTestCase):
 		)
 
 		self.assertEqual(
-			get_target_document_amount("Payment Entry", {"paid_amount_after_tax": 1250.5}),
+			get_target_document_amount("Payment Entry", {"paid_amount_after_tax": 1250.5}, incoming=False),
 			1250.5,
 		)
 		self.assertEqual(get_target_document_amount("Sales Invoice", {"grand_total": 1250.5}), 1250.5)
+
+	def test_incoming_payment_uses_bank_side_amount_only(self):
+		from erpnext.regional.turkey.doctype.tr_mutabakat_kurali.tr_mutabakat_kurali import (
+			get_target_document_amount,
+		)
+
+		receipt = {"paid_amount": 100, "received_amount_after_tax": 3500}
+		self.assertEqual(get_target_document_amount("Payment Entry", receipt, incoming=True), 3500)
+		# A source-currency amount must never stand in for the bank-side amount.
+		self.assertEqual(get_target_document_amount("Payment Entry", {"paid_amount": 100}, incoming=True), 0)
+		self.assertEqual(
+			get_target_document_amount("Payment Entry", {"received_amount_after_tax": 3500}, incoming=False),
+			0,
+		)
+
+	def test_payment_entry_candidates_are_limited_to_bank_side(self):
+		from erpnext.regional.turkey.doctype.tr_mutabakat_kurali.tr_mutabakat_kurali import (
+			get_payment_entry_side,
+		)
+
+		self.assertEqual(
+			get_payment_entry_side({"deposit": 3500, "bank_gl_account": "Bank - T"}),
+			({"payment_type": ["in", ["Receive", "Internal Transfer"]], "paid_to": "Bank - T"}, "received"),
+		)
+		self.assertEqual(
+			get_payment_entry_side({"withdrawal": 10, "bank_gl_account": "Bank - T"}),
+			({"payment_type": ["in", ["Pay", "Internal Transfer"]], "paid_from": "Bank - T"}, "paid"),
+		)
+		self.assertIsNone(get_payment_entry_side({"deposit": 3500}))
+
+	def test_unique_match_considers_permitted_candidates_beyond_any_limit(self):
+		from unittest.mock import patch
+
+		from erpnext.regional.turkey.doctype.tr_mutabakat_kurali import tr_mutabakat_kurali as module
+
+		rule = frappe.get_doc(
+			{
+				"doctype": "TR Mutabakat Kurali",
+				"kural_tipi": "amount_exact",
+				"hedef_doctype": "Sales Invoice",
+				"tutar_tolerans": 0,
+				"tarih_tolerans_gun": 0,
+			}
+		)
+		names = [f"SINV-{index}" for index in range(8)]
+		visible = {"SINV-4", "SINV-7"}
+		with (
+			patch.object(module, "_candidate_names", return_value=iter(names)),
+			patch.object(
+				module.frappe, "has_permission", side_effect=lambda doctype, ptype, doc: doc in visible
+			) as permission,
+		):
+			self.assertIsNone(rule._find_by_party_amount({"deposit": 100, "description": "x"}))
+		# Stops as soon as a second visible candidate proves the match is ambiguous.
+		self.assertEqual(permission.call_count, 8)
+
+	def test_regex_structure_rejects_catastrophic_patterns(self):
+		from erpnext.regional.turkey.doctype.tr_mutabakat_kurali.tr_mutabakat_kurali import (
+			validate_rule_constraints,
+		)
+
+		for pattern in ("((a+)b?)+", "^(a|aa)+$", "(a)\\1", ".*.*.*x", "(?:\\w{1,30}){1,30}$"):
+			with self.subTest(pattern=pattern), self.assertRaises(frappe.ValidationError):
+				validate_rule_constraints("regex", pattern, 0, 0)
+		validate_rule_constraints("regex", r"(FAT|ALIS-FAT|ALIS-IADE|FAT-IADE)-(\d{4})-(\d+)", 0, 0)
+
+	def test_stored_unsafe_regex_is_not_executed(self):
+		from unittest.mock import patch
+
+		from erpnext.regional.turkey.doctype.tr_mutabakat_kurali import tr_mutabakat_kurali as module
+
+		rule = frappe.get_doc(
+			{"doctype": "TR Mutabakat Kurali", "kural_tipi": "regex", "aciklama_desen": "^(a+)+$"}
+		)
+		with patch.object(module.re, "compile", wraps=module.re.compile) as compiled:
+			self.assertIsNone(rule.match({"description": "a" * 40 + "!"}))
+		compiled.assert_not_called()
+
+	def test_regex_only_searches_bounded_description(self):
+		from unittest.mock import patch
+
+		from erpnext.regional.turkey.doctype.tr_mutabakat_kurali import tr_mutabakat_kurali as module
+
+		rule = frappe.get_doc(
+			{"doctype": "TR Mutabakat Kurali", "kural_tipi": "regex", "aciklama_desen": r"FAT-(\d+)"}
+		)
+		with patch.object(module.TRMutabakatKurali, "_find_document") as find:
+			self.assertIsNone(rule.match({"description": " " * 600 + "FAT-1"}))
+			find.assert_not_called()
+			rule.match({"description": "FAT-1"})
+			find.assert_called_once()
 
 	def test_format_document_permission_helper(self):
 		from erpnext.regional.turkey.doctype.tr_banka_formati.tr_banka_formati import (
