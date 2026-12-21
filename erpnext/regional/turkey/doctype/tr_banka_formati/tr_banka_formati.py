@@ -49,7 +49,9 @@ def _parse_turkish_amount(value: object) -> float:
 
 
 def _parse_turkish_date(value: object) -> str:
-	if isinstance(value, date | datetime):
+	if isinstance(value, datetime):
+		return value.date().isoformat()
+	if isinstance(value, date):
 		return value.isoformat()
 	text = str(value or "").strip()
 	for date_format in ("%d.%m.%Y", "%d/%m/%Y", "%Y-%m-%d"):
@@ -58,6 +60,31 @@ def _parse_turkish_date(value: object) -> str:
 		except ValueError:
 			continue
 	frappe.throw(_("Geçersiz banka tarihi: {0}").format(text), frappe.ValidationError)
+
+
+def _read_xls_rows(content: bytes) -> list[list[object]]:
+	"""Read the first sheet of a binary (BIFF) workbook; openpyxl only reads XLSX."""
+	import xlrd
+
+	try:
+		book = xlrd.open_workbook(file_contents=content, on_demand=True)
+	except xlrd.XLRDError as error:
+		frappe.throw(_("Geçersiz XLS banka ekstresi: {0}").format(str(error)), frappe.ValidationError)
+	try:
+		sheet = book.sheet_by_index(0)
+		if sheet.nrows > MAX_STATEMENT_ROWS:
+			frappe.throw(_("Banka ekstresi 10.000 satır sınırını aşıyor."), frappe.ValidationError)
+		return [
+			[
+				xlrd.xldate_as_datetime(cell.value, book.datemode)
+				if cell.ctype == xlrd.XL_CELL_DATE
+				else cell.value
+				for cell in sheet.row(index)
+			]
+			for index in range(sheet.nrows)
+		]
+	finally:
+		book.release_resources()
 
 
 def parse_turkish_bank_statement(
@@ -85,7 +112,7 @@ def parse_turkish_bank_statement(
 			if row_number >= MAX_STATEMENT_ROWS:
 				frappe.throw(_("Banka ekstresi 10.000 satır sınırını aşıyor."), frappe.ValidationError)
 			rows.append(row)
-	elif file_type.upper() in ("XLSX", "XLS"):
+	elif file_type.upper() == "XLSX":
 		try:
 			workbook = openpyxl.load_workbook(io.BytesIO(content), read_only=True, data_only=True)
 			worksheet = workbook.active
@@ -96,6 +123,8 @@ def parse_turkish_bank_statement(
 		finally:
 			if workbook:
 				workbook.close()
+	elif file_type.upper() == "XLS":
+		rows = _read_xls_rows(content)
 	else:
 		frappe.throw(_("Desteklenmeyen banka ekstresi türü: {0}").format(file_type), frappe.ValidationError)
 
@@ -119,7 +148,9 @@ def parse_turkish_bank_statement(
 			_("Eksik banka kolonları: {0}").format(", ".join(missing_headers)), frappe.ValidationError
 		)
 
-	data_start = header_index + 1 if file_type.upper() in ("XLSX", "XLS") else max(start_row - 1, 1)
+	data_start = max(start_row - 1, 1)
+	if file_type.upper() in ("XLSX", "XLS"):
+		data_start = max(header_index + 1, data_start)
 	parsed: list[dict] = []
 	for row in rows[data_start:]:
 		if not row or all(value is None or str(value).strip() == "" for value in row):

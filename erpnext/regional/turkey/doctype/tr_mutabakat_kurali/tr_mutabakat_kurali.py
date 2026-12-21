@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 import frappe
 from frappe import _
 from frappe.model.document import Document
+from frappe.query_builder.functions import Sum
 from frappe.utils import add_days, flt, getdate
 
 try:
@@ -133,11 +134,14 @@ class TRMutabakatKurali(Document):
 
 	def _match_regex(self, bt: dict, aciklama: str) -> dict | None:
 		# Rules saved before structural validation must not reach the backtracking engine.
-		if unsafe_regex_reason(self.aciklama_desen):
+		if not self.aciklama_desen or unsafe_regex_reason(self.aciklama_desen):
 			return None
 		pattern = re.compile(self.aciklama_desen)
 		match = pattern.search(aciklama, 0, MAX_REGEX_INPUT)
 		if not match:
+			return None
+		# A match ending at the artificial cut-off may hold a truncated document number.
+		if match.end() >= MAX_REGEX_INPUT and len(aciklama) > MAX_REGEX_INPUT:
 			return None
 		match_dict = match.groupdict()
 		name = match_dict.get("name", match.group(1) if match.groups() else None)
@@ -146,7 +150,7 @@ class TRMutabakatKurali(Document):
 		return self._find_document(name, bt)
 
 	def _match_keyword(self, bt: dict, aciklama: str) -> dict | None:
-		keywords = [k.strip().upper() for k in self.aciklama_desen.split(",") if k.strip()]
+		keywords = [k.strip().upper() for k in (self.aciklama_desen or "").split(",") if k.strip()]
 		aciklama_upper = aciklama.upper()
 		for kw in keywords:
 			if kw in aciklama_upper:
@@ -197,6 +201,8 @@ class TRMutabakatKurali(Document):
 		if company and frappe.get_meta(self.hedef_doctype).has_field("company"):
 			if getattr(doc, "company", None) != company:
 				return None
+		if doc.get("clearance_date"):
+			return None
 		incoming = None
 		if self.hedef_doctype == "Payment Entry":
 			side = get_payment_entry_side(bt)
@@ -206,7 +212,13 @@ class TRMutabakatKurali(Document):
 			):
 				return None
 			incoming = side[1] == "received"
-		total = get_target_document_amount(self.hedef_doctype, doc.as_dict(), incoming=incoming)
+		if self.hedef_doctype == "Journal Entry":
+			je_side = get_journal_entry_side(bt)
+			if not je_side or doc.voucher_type == "Opening Entry":
+				return None
+			total = get_journal_bank_amount(doc.name, je_side)
+		else:
+			total = get_target_document_amount(self.hedef_doctype, doc.as_dict(), incoming=incoming)
 		posting_date = getattr(doc, "posting_date", getattr(doc, "transaction_date", None))
 		amount = flt(bt.get("deposit", 0) or -flt(bt.get("withdrawal", 0)))
 		if abs(total - abs(amount)) > (self.tutar_tolerans if self.tutar_tolerans > 0 else 0.01):
@@ -228,29 +240,40 @@ class TRMutabakatKurali(Document):
 		if company and meta.has_field("company"):
 			filters["company"] = company
 		amount_range = ["between", [abs(amount) - self.tutar_tolerans, abs(amount) + self.tutar_tolerans]]
+		date_range = None
+		if self.tarih_tolerans_gun > 0 and bt.get("date") and meta.has_field("posting_date"):
+			bt_date = getdate(bt["date"])
+			date_range = [
+				add_days(bt_date, -self.tarih_tolerans_gun).isoformat(),
+				add_days(bt_date, self.tarih_tolerans_gun).isoformat(),
+			]
+			filters["posting_date"] = ["between", date_range]
 		incoming = None
+		je_side = None
 		if self.hedef_doctype == "Payment Entry":
 			side = get_payment_entry_side(bt)
 			if not side:
 				return None
 			filters.update(side[0])
 			filters[f"{side[1]}_amount_after_tax"] = amount_range
+			filters["clearance_date"] = ["is", "not set"]
 			incoming = side[1] == "received"
-		elif meta.has_field("grand_total"):
-			filters["grand_total"] = amount_range
-		elif meta.has_field("total_debit"):
-			filters["total_debit"] = amount_range
-		if self.tarih_tolerans_gun > 0 and bt.get("date") and meta.has_field("posting_date"):
-			bt_date = getdate(bt["date"])
-			filters["posting_date"] = [
-				"between",
-				[
-					add_days(bt_date, -self.tarih_tolerans_gun).isoformat(),
-					add_days(bt_date, self.tarih_tolerans_gun).isoformat(),
-				],
-			]
+			candidates = _candidate_names(self.hedef_doctype, filters)
+		elif self.hedef_doctype == "Journal Entry":
+			je_side = get_journal_entry_side(bt)
+			if not je_side:
+				return None
+			candidates = iter(
+				_journal_entry_candidates(je_side, amount_range[1], filters.get("company"), date_range)
+			)
+		else:
+			if meta.has_field("grand_total"):
+				filters["grand_total"] = amount_range
+			elif meta.has_field("total_debit"):
+				filters["total_debit"] = amount_range
+			candidates = _candidate_names(self.hedef_doctype, filters)
 		match = None
-		for name in _candidate_names(self.hedef_doctype, filters):
+		for name in candidates:
 			if not frappe.has_permission(self.hedef_doctype, "read", doc=name):
 				continue
 			if match:
@@ -259,12 +282,67 @@ class TRMutabakatKurali(Document):
 		if not match:
 			return None
 		doc = frappe.get_doc(self.hedef_doctype, match)
+		if je_side:
+			total = get_journal_bank_amount(doc.name, je_side)
+		else:
+			total = get_target_document_amount(self.hedef_doctype, doc.as_dict(), incoming=incoming)
 		return {
 			"doctype": self.hedef_doctype,
 			"name": doc.name,
-			"grand_total": get_target_document_amount(self.hedef_doctype, doc.as_dict(), incoming=incoming),
+			"grand_total": total,
 			"match_type": "keyword_amount",
 		}
+
+
+def get_journal_entry_side(bt: dict) -> tuple[str, str] | None:
+	"""Return the bank GL account and the account-currency amount field for the transaction direction."""
+	account = bt.get("bank_gl_account")
+	if not account:
+		return None
+	if flt(bt.get("deposit")) > 0:
+		return account, "debit_in_account_currency"
+	if flt(bt.get("withdrawal")) > 0:
+		return account, "credit_in_account_currency"
+	return None
+
+
+def get_journal_bank_amount(name: str, side: tuple[str, str]) -> float:
+	jea = frappe.qb.DocType("Journal Entry Account")
+	rows = (
+		frappe.qb.from_(jea)
+		.select(Sum(getattr(jea, side[1])))
+		.where(jea.parent == name)
+		.where(jea.parenttype == "Journal Entry")
+		.where(jea.account == side[0])
+		.run()
+	)
+	return flt(rows[0][0]) if rows else 0.0
+
+
+def _journal_entry_candidates(
+	side: tuple[str, str], amount_bounds: list[float], company: str | None, date_range: list[str] | None
+) -> list[str]:
+	"""Journal Entries whose bank-account lines, not the whole voucher, match the amount (as ERPNext does)."""
+	je = frappe.qb.DocType("Journal Entry")
+	jea = frappe.qb.DocType("Journal Entry Account")
+	query = (
+		frappe.qb.from_(jea)
+		.join(je)
+		.on(jea.parent == je.name)
+		.select(je.name)
+		.where(je.docstatus == 1)
+		.where(je.voucher_type != "Opening Entry")
+		.where(je.clearance_date.isnull())
+		.where(jea.account == side[0])
+		.groupby(je.name)
+		.having(Sum(getattr(jea, side[1])).between(amount_bounds[0], amount_bounds[1]))
+		.orderby(je.name)
+	)
+	if company:
+		query = query.where(je.company == company)
+	if date_range:
+		query = query.where(je.posting_date.between(date_range[0], date_range[1]))
+	return query.run(pluck=True)
 
 
 def _candidate_names(doctype: str, filters: dict) -> Iterator[str]:
@@ -345,6 +423,9 @@ def _regex_risk(parsed) -> tuple[bool, str | None]:
 			return True, _("Geri referans ve bakış (lookaround) ifadeleri desteklenmez.")
 		if op in _REPEAT_OPS:
 			low, high, item = av
+			# Repeating an empty-width body (`(?:^){N}`, `(?:a{0}){N}`) does work proportional to N.
+			if high > 1 and item.getwidth()[0] == 0:
+				return True, _("Boş eşleşebilen ifadeler tekrarlanamaz.")
 			inner_variable, reason = _regex_risk(item)
 			if reason:
 				return True, reason
@@ -458,6 +539,9 @@ def apply_matching_rules(docname: str) -> dict:
 	)
 
 	for rule_info in rules:
+		# Hidden rules must neither run nor reveal their names.
+		if not frappe.has_permission("TR Mutabakat Kurali", "read", doc=rule_info.name):
+			continue
 		rule = frappe.get_doc("TR Mutabakat Kurali", rule_info.name)
 		if not validate_mutabakat_account_scope(rule.bank_account, bt.bank_account):
 			continue

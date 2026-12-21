@@ -8,12 +8,19 @@ and default data installation.
 
 from __future__ import annotations
 
+import sys
 from csv import DictReader
+from datetime import datetime
 from io import BytesIO, StringIO
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
 import frappe
 import openpyxl
 from frappe.tests import IntegrationTestCase
+
+from erpnext.regional.turkey.doctype.tr_mutabakat_kurali import tr_mutabakat_kurali as kural_module
+from erpnext.regional.turkey.test_stopaj_integration import make_stopaj_accounts
 
 
 class TestBankaFormati(IntegrationTestCase):
@@ -223,6 +230,61 @@ class TestBankaFormati(IntegrationTestCase):
 		)
 		self.assertEqual(len(rows), 1)
 		self.assertEqual(rows[0]["description"], "ALINAN")
+
+	def test_parse_xlsx_applies_one_based_start_row_after_header(self):
+		from erpnext.regional.turkey.doctype.tr_banka_formati.tr_banka_formati import (
+			parse_turkish_bank_statement,
+		)
+
+		workbook = openpyxl.Workbook()
+		worksheet = workbook.active
+		worksheet.append(["TARİH", "AÇIKLAMA", "TUTAR"])
+		worksheet.append(["16.12.2026", "ATLANAN", 100])
+		worksheet.append([datetime(2026, 12, 17), "ALINAN", 200])
+		buffer = BytesIO()
+		workbook.save(buffer)
+		rows = parse_turkish_bank_statement(
+			buffer.getvalue(),
+			file_type="XLSX",
+			delimiter="",
+			start_row=3,
+			mapping={"TARİH": "date", "AÇIKLAMA": "description", "TUTAR": "amount"},
+		)
+		self.assertEqual([row["description"] for row in rows], ["ALINAN"])
+		self.assertEqual(rows[0]["date"], "2026-12-17")
+
+	def test_parse_xls_statement_uses_binary_workbook_reader(self):
+		from erpnext.regional.turkey.doctype.tr_banka_formati.tr_banka_formati import (
+			parse_turkish_bank_statement,
+		)
+
+		cell = SimpleNamespace
+		sheet_rows = [
+			[cell(ctype=1, value="TARİH"), cell(ctype=1, value="AÇIKLAMA"), cell(ctype=1, value="TUTAR")],
+			[cell(ctype=1, value="16.12.2026"), cell(ctype=1, value="ATLANAN"), cell(ctype=2, value=100.0)],
+			[cell(ctype=3, value=46373.0), cell(ctype=1, value="ALINAN"), cell(ctype=2, value=1250.5)],
+		]
+		book = MagicMock(datemode=0)
+		book.sheet_by_index.return_value = SimpleNamespace(
+			nrows=len(sheet_rows), row=lambda index: sheet_rows[index]
+		)
+		fake_xlrd = SimpleNamespace(
+			open_workbook=MagicMock(return_value=book),
+			XLRDError=type("XLRDError", (Exception,), {}),
+			XL_CELL_DATE=3,
+			xldate_as_datetime=lambda value, datemode: datetime(2026, 12, 17),
+		)
+		with patch.dict(sys.modules, {"xlrd": fake_xlrd}):
+			rows = parse_turkish_bank_statement(
+				b"\xd0\xcf\x11\xe0 binary xls",
+				file_type="XLS",
+				delimiter="",
+				start_row=3,
+				mapping={"TARİH": "date", "AÇIKLAMA": "description", "TUTAR": "amount"},
+			)
+		fake_xlrd.open_workbook.assert_called_once()
+		book.release_resources.assert_called_once()
+		self.assertEqual(rows, [{"date": "2026-12-17", "description": "ALINAN", "amount": 1250.5}])
 
 	def test_parse_csv_statement_rejects_missing_required_headers(self):
 		from erpnext.regional.turkey.doctype.tr_banka_formati.tr_banka_formati import (
@@ -609,3 +671,156 @@ class TestMutabakatKurali(IntegrationTestCase):
 
 		with self.assertRaises(frappe.ValidationError):
 			validate_rule_constraints("regex", "(a+)+", 10, 3)
+
+	def test_zero_width_repetition_is_rejected_and_never_executed(self):
+		for pattern in ("(?:a{0}){100000000}X", "(?:^){100000000}(a)", "(?:\\b){50}x"):
+			with self.subTest(pattern=pattern):
+				with self.assertRaises(frappe.ValidationError):
+					kural_module.validate_rule_constraints("regex", pattern, 0, 0)
+				rule = frappe.get_doc(
+					{"doctype": "TR Mutabakat Kurali", "kural_tipi": "regex", "aciklama_desen": pattern}
+				)
+				with patch.object(kural_module.re, "compile") as compiled:
+					self.assertIsNone(rule.match({"description": "a"}))
+				compiled.assert_not_called()
+		kural_module.validate_rule_constraints("regex", r"(?P<name>SINV-\d{4}-\d{5})\s+\w+", 0, 0)
+
+	def test_empty_regex_pattern_does_not_stop_rule_processing(self):
+		for pattern in (None, ""):
+			rule = frappe.get_doc(
+				{"doctype": "TR Mutabakat Kurali", "kural_tipi": "regex", "aciklama_desen": pattern}
+			)
+			self.assertIsNone(rule.match({"description": "FAT-1"}))
+			keyword = frappe.get_doc(
+				{"doctype": "TR Mutabakat Kurali", "kural_tipi": "keyword", "aciklama_desen": pattern}
+			)
+			self.assertIsNone(keyword.match({"description": "FAT-1"}))
+
+	def test_identifier_truncated_at_search_boundary_is_not_looked_up(self):
+		rule = frappe.get_doc(
+			{
+				"doctype": "TR Mutabakat Kurali",
+				"kural_tipi": "regex",
+				"aciklama_desen": r"(?P<name>FAT-\d+)",
+			}
+		)
+		with patch.object(kural_module.TRMutabakatKurali, "_find_document") as find:
+			self.assertIsNone(rule.match({"description": "x" * 494 + "FAT-123456"}))
+			find.assert_not_called()
+			rule.match({"description": "x" * 480 + "FAT-123456 odeme" + "y" * 100})
+			find.assert_called_once_with("FAT-123456", find.call_args.args[1])
+
+	def test_unreadable_rules_are_neither_run_nor_disclosed(self):
+		transaction = MagicMock(
+			bank_account=None,
+			description="EFT",
+			deposit=10,
+			withdrawal=0,
+			date="2027-01-01",
+			bank_party_iban="",
+			bank_party_name="",
+		)
+		with (
+			patch.object(kural_module.frappe, "get_doc", return_value=transaction) as get_doc,
+			patch.object(kural_module.frappe.db, "get_all", return_value=[frappe._dict(name="Gizli Kural")]),
+			patch.object(kural_module.frappe, "has_permission", return_value=False) as permission,
+		):
+			self.assertEqual(kural_module.apply_matching_rules("BT-1"), {"rule": None, "match": None})
+		get_doc.assert_called_once_with("Bank Transaction", "BT-1")
+		permission.assert_called_once_with("TR Mutabakat Kurali", "read", doc="Gizli Kural")
+
+
+class TestMutabakatBankSide(IntegrationTestCase):
+	"""Journal Entry matching uses only the selected bank account's uncleared lines."""
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		# Company setup can run DDL; finish it before opening test savepoints.
+		cls.company = make_stopaj_accounts("CTB1")["company"]
+		parent = frappe.db.get_value(
+			"Account", {"company": cls.company, "is_group": 1, "account_type": "Bank"}
+		) or frappe.db.get_value("Account", {"company": cls.company, "account_name": "Current Assets"})
+		cls.bank, cls.other_bank, cls.offset = (
+			frappe.db.get_value("Account", {"company": cls.company, "account_name": name})
+			or frappe.get_doc(
+				{
+					"doctype": "Account",
+					"account_name": name,
+					"company": cls.company,
+					"parent_account": parent if account_type == "Bank" else "Current Liabilities - CTB1",
+					"account_type": account_type,
+					"is_group": 0,
+				}
+			)
+			.insert(ignore_permissions=True)
+			.name
+			for name, account_type in (
+				("CADRO Test Banka", "Bank"),
+				("CADRO Diger Banka", "Bank"),
+				("CADRO Mutabakat Karsi", ""),
+			)
+		)
+
+	def setUp(self):
+		super().setUp()
+		frappe.db.savepoint("before_bank_side")
+		self.addCleanup(frappe.db.rollback, save_point="before_bank_side")
+
+	def _journal(self, lines):
+		accounts = [{"account": account, "debit_in_account_currency": amount} for account, amount in lines]
+		accounts.append(
+			{"account": self.offset, "credit_in_account_currency": sum(amount for _account, amount in lines)}
+		)
+		return (
+			frappe.get_doc(
+				{
+					"doctype": "Journal Entry",
+					"company": self.company,
+					"posting_date": "2027-01-15",
+					"accounts": accounts,
+				}
+			)
+			.insert(ignore_permissions=True)
+			.submit()
+		)
+
+	def _rule(self, rule_type, pattern):
+		return frappe.get_doc(
+			{
+				"doctype": "TR Mutabakat Kurali",
+				"kural_tipi": rule_type,
+				"aciklama_desen": pattern,
+				"hedef_doctype": "Journal Entry",
+				"tutar_tolerans": 0.01,
+				"tarih_tolerans_gun": 0,
+			}
+		)
+
+	def _transaction(self, description, bank_gl_account):
+		return {
+			"description": description,
+			"deposit": 600,
+			"withdrawal": 0,
+			"date": "2027-01-15",
+			"company": self.company,
+			"bank_gl_account": bank_gl_account,
+		}
+
+	def test_keyword_match_uses_bank_line_amount_and_skips_cleared_or_other_bank(self):
+		mixed = self._journal([(self.bank, 600), (self.other_bank, 400)])
+		self._journal([(self.other_bank, 600)])
+		rule = self._rule("keyword", "EFT")
+		result = rule.match(self._transaction("EFT GELEN", self.bank))
+		self.assertEqual((result["name"], result["grand_total"]), (mixed.name, 600))
+		mixed.db_set("clearance_date", "2027-01-16")
+		self.assertIsNone(rule.match(self._transaction("EFT GELEN", self.bank)))
+
+	def test_regex_lookup_validates_bank_side_and_clearance(self):
+		mixed = self._journal([(self.bank, 600), (self.other_bank, 400)])
+		rule = self._rule("regex", r"JE (?P<name>\S+)")
+		result = rule.match(self._transaction(f"JE {mixed.name}", self.bank))
+		self.assertEqual((result["name"], result["grand_total"]), (mixed.name, 600))
+		self.assertIsNone(rule.match(self._transaction(f"JE {mixed.name}", self.offset)))
+		mixed.db_set("clearance_date", "2027-01-16")
+		self.assertIsNone(rule.match(self._transaction(f"JE {mixed.name}", self.bank)))
