@@ -779,7 +779,9 @@ class TestMutabakatKurali(IntegrationTestCase):
 			rule._find_by_party_amount({"deposit": 100, "currency": "TRY"})
 		self.assertEqual(candidates.call_args.args[1]["currency"], "TRY")
 
-		invoice = frappe._dict(name="SINV-1", docstatus=1, currency="USD", grand_total=100)
+		invoice = frappe._dict(
+			name="SINV-1", docstatus=1, currency="USD", grand_total=100, outstanding_amount=100, is_return=0
+		)
 		invoice.has_permission = lambda ptype: True
 		invoice.as_dict = lambda: invoice
 		with (
@@ -791,6 +793,43 @@ class TestMutabakatKurali(IntegrationTestCase):
 			self.assertEqual(
 				rule._find_document("SINV-1", {"deposit": 100, "currency": "TRY"})["name"], "SINV-1"
 			)
+			# A payment out never settles a sales invoice, and settled or return invoices never match.
+			self.assertIsNone(rule._find_document("SINV-1", {"withdrawal": 100, "currency": "TRY"}))
+			for field, value in (("outstanding_amount", 0), ("is_return", 1)):
+				with self.subTest(field=field):
+					original = invoice[field]
+					invoice[field] = value
+					self.assertIsNone(rule._find_document("SINV-1", {"deposit": 100, "currency": "TRY"}))
+					invoice[field] = original
+
+	def test_invoice_candidates_follow_direction_and_open_balance(self):
+		def make_rule(doctype):
+			return frappe.get_doc(
+				{
+					"doctype": "TR Mutabakat Kurali",
+					"kural_tipi": "amount_exact",
+					"hedef_doctype": doctype,
+					"tutar_tolerans": 0,
+					"tarih_tolerans_gun": 0,
+				}
+			)
+
+		for doctype, transaction in (
+			("Sales Invoice", {"withdrawal": 100, "currency": "TRY"}),
+			("Purchase Invoice", {"deposit": 100, "currency": "TRY"}),
+		):
+			rule = make_rule(doctype)
+			with (
+				self.subTest(doctype=doctype),
+				patch.object(kural_module, "_candidate_names") as candidates,
+			):
+				self.assertIsNone(rule._find_by_party_amount(transaction))
+				candidates.assert_not_called()
+		rule = make_rule("Purchase Invoice")
+		with patch.object(kural_module, "_candidate_names", return_value=iter([])) as candidates:
+			rule._find_by_party_amount({"withdrawal": 100, "currency": "TRY"})
+		filters = candidates.call_args.args[1]
+		self.assertEqual((filters["is_return"], filters["outstanding_amount"]), (0, [">", 0]))
 
 	def test_empty_regex_pattern_does_not_stop_rule_processing(self):
 		for pattern in (None, ""):
@@ -961,3 +1000,93 @@ class TestMutabakatBankSide(IntegrationTestCase):
 		self._journal([(self.bank, 600)])
 		with patch.object(kural_module, "CANDIDATE_PAGE_SIZE", 1):
 			self.assertIsNone(self._rule("keyword", "EFT").match(self._transaction("EFT GELEN", self.bank)))
+
+	def test_journal_amount_is_the_net_bank_movement(self):
+		# Debit 1000 and credit 400 on the bank move 600 in; a one-sided sum would report 1000.
+		journal = (
+			frappe.get_doc(
+				{
+					"doctype": "Journal Entry",
+					"company": self.company,
+					"posting_date": "2027-01-15",
+					"accounts": [
+						{"account": self.bank, "debit_in_account_currency": 1000},
+						{"account": self.bank, "credit_in_account_currency": 400},
+						{"account": self.offset, "credit_in_account_currency": 600},
+					],
+				}
+			)
+			.insert(ignore_permissions=True)
+			.submit()
+		)
+		for rule_type, pattern in (("keyword", "EFT"), ("regex", r"JE (\S+)")):
+			with self.subTest(rule_type=rule_type):
+				result = self._rule(rule_type, pattern).match(
+					self._transaction(f"EFT JE {journal.name}", self.bank)
+				)
+				self.assertEqual((result["name"], result["grand_total"]), (journal.name, 600))
+
+
+class TestMutabakatIbanPermission(IntegrationTestCase):
+	"""IBAN matches must not disclose a counterparty the caller cannot read."""
+
+	def setUp(self):
+		super().setUp()
+		frappe.db.savepoint("before_iban")
+		self.addCleanup(frappe.db.rollback, save_point="before_iban")
+		self.addCleanup(frappe.set_user, frappe.session.user)
+		suffix = frappe.generate_hash(length=8)
+		self.iban = f"TR{suffix.upper()}0000000000000000"
+		self.customer, self.other_customer = (
+			frappe.get_doc(
+				{"doctype": "Customer", "customer_name": f"{name} {suffix}", "customer_type": "Company"}
+			)
+			.insert(ignore_permissions=True)
+			.name
+			for name in ("CADRO IBAN Gizli", "CADRO IBAN Acik")
+		)
+		bank = frappe.get_doc({"doctype": "Bank", "bank_name": f"CADRO IBAN Bank {suffix}"}).insert(
+			ignore_permissions=True
+		)
+		frappe.get_doc(
+			{
+				"doctype": "Bank Account",
+				"account_name": f"CADRO IBAN {suffix}",
+				"bank": bank.name,
+				"party_type": "Customer",
+				"party": self.customer,
+				"iban": self.iban,
+			}
+		).insert(ignore_permissions=True)
+		self.user = f"cadro-iban-{suffix}@example.com"
+		frappe.get_doc(
+			{
+				"doctype": "User",
+				"email": self.user,
+				"first_name": "CADRO IBAN",
+				"send_welcome_email": 0,
+				"roles": [{"role": "Accounts User"}],
+			}
+		).insert(ignore_permissions=True)
+		self.rule = frappe.get_doc({"doctype": "TR Mutabakat Kurali", "kural_tipi": "iban"})
+		self.transaction = {"description": "EFT GELEN", "iban": self.iban, "deposit": 100}
+
+	def test_readable_counterparty_is_returned(self):
+		frappe.set_user(self.user)
+		self.assertEqual(
+			self.rule.match(self.transaction),
+			{"party_type": "Customer", "party": self.customer, "match_type": "iban"},
+		)
+
+	def test_counterparty_hidden_by_user_permission_is_not_disclosed(self):
+		frappe.get_doc(
+			{
+				"doctype": "User Permission",
+				"user": self.user,
+				"allow": "Customer",
+				"for_value": self.other_customer,
+			}
+		).insert(ignore_permissions=True)
+		frappe.set_user(self.user)
+		self.assertFalse(frappe.has_permission("Customer", "read", doc=self.customer))
+		self.assertIsNone(self.rule.match(self.transaction))

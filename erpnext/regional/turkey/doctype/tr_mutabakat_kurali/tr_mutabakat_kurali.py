@@ -189,7 +189,6 @@ class TRMutabakatKurali(Document):
 		if not counterparty_bank_account.has_permission("read"):
 			return None
 		return {"party_type": bank_account.party_type, "party": bank_account.party, "match_type": "iban"}
-		return None
 
 	def _match_amount_exact(self, bt: dict) -> dict | None:
 		amount = flt(bt.get("deposit", 0) or -flt(bt.get("withdrawal", 0)))
@@ -210,7 +209,11 @@ class TRMutabakatKurali(Document):
 		if doc.get("clearance_date"):
 			return None
 		if self.hedef_doctype in INVOICE_DOCTYPES and (
-			not bt.get("currency") or doc.get("currency") != bt["currency"]
+			not bt.get("currency")
+			or doc.get("currency") != bt["currency"]
+			or not invoice_matches_direction(self.hedef_doctype, bt)
+			or doc.get("is_return")
+			or flt(doc.get("outstanding_amount")) <= 0
 		):
 			return None
 		incoming = None
@@ -280,9 +283,11 @@ class TRMutabakatKurali(Document):
 			)
 		else:
 			if self.hedef_doctype in INVOICE_DOCTYPES:
-				if not bt.get("currency"):
+				if not bt.get("currency") or not invoice_matches_direction(self.hedef_doctype, bt):
 					return None
 				filters["currency"] = bt["currency"]
+				filters["is_return"] = 0
+				filters["outstanding_amount"] = [">", 0]
 			if meta.has_field("grand_total"):
 				filters["grand_total"] = amount_range
 			elif meta.has_field("total_debit"):
@@ -310,23 +315,35 @@ class TRMutabakatKurali(Document):
 		}
 
 
-def get_journal_entry_side(bt: dict) -> tuple[str, str] | None:
-	"""Return the bank GL account and the account-currency amount field for the transaction direction."""
+def invoice_matches_direction(doctype: str, bt: dict) -> bool:
+	"""Deposits settle sales invoices and withdrawals purchase invoices; returns are not matched."""
+	if doctype == "Sales Invoice":
+		return flt(bt.get("deposit")) > 0
+	return flt(bt.get("withdrawal")) > 0
+
+
+def get_journal_entry_side(bt: dict) -> tuple[str, str, str] | None:
+	"""Return the bank GL account and the account-currency fields whose difference is the bank movement."""
 	account = bt.get("bank_gl_account")
 	if not account:
 		return None
 	if flt(bt.get("deposit")) > 0:
-		return account, "debit_in_account_currency"
+		return account, "debit_in_account_currency", "credit_in_account_currency"
 	if flt(bt.get("withdrawal")) > 0:
-		return account, "credit_in_account_currency"
+		return account, "credit_in_account_currency", "debit_in_account_currency"
 	return None
 
 
-def get_journal_bank_amount(name: str, side: tuple[str, str]) -> float:
+def _net_bank_amount(jea, side: tuple[str, str, str]):
+	# Net, not one-sided: a voucher posting both sides to the bank moves only the difference.
+	return Sum(getattr(jea, side[1])) - Sum(getattr(jea, side[2]))
+
+
+def get_journal_bank_amount(name: str, side: tuple[str, str, str]) -> float:
 	jea = frappe.qb.DocType("Journal Entry Account")
 	rows = (
 		frappe.qb.from_(jea)
-		.select(Sum(getattr(jea, side[1])))
+		.select(_net_bank_amount(jea, side))
 		.where(jea.parent == name)
 		.where(jea.parenttype == "Journal Entry")
 		.where(jea.account == side[0])
@@ -336,12 +353,12 @@ def get_journal_bank_amount(name: str, side: tuple[str, str]) -> float:
 
 
 def _journal_entry_candidates(
-	side: tuple[str, str], amount_bounds: list[float], company: str | None, date_range: list[str] | None
+	side: tuple[str, str, str], amount_bounds: list[float], company: str | None, date_range: list[str] | None
 ) -> Iterator[str]:
 	"""Journal Entries whose bank-account lines, not the whole voucher, match the amount (as ERPNext does)."""
 	je = frappe.qb.DocType("Journal Entry")
 	jea = frappe.qb.DocType("Journal Entry Account")
-	bank_amount = Sum(getattr(jea, side[1]))
+	bank_amount = _net_bank_amount(jea, side)
 	query = (
 		frappe.qb.from_(jea)
 		.join(je)
