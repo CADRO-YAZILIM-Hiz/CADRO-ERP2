@@ -32,8 +32,9 @@ MAX_VARIABLE_REPEATS = 2
 MAX_ALTERNATIONS = 2
 CANDIDATE_PAGE_SIZE = 100
 INVOICE_DOCTYPES = ("Sales Invoice", "Purchase Invoice")
-DEFAULT_INVOICE_PATTERN = r"(?P<name>(?:FAT|ALIS-FAT|ALIS-IADE|FAT-IADE)-\d{4}-\d+)"
-# Shipped before the named group existed; it captured only the prefix as the document name.
+# Group 1 is the document name; `(?P<name>...)` cannot be stored because Frappe strips `<name>` as HTML.
+DEFAULT_INVOICE_PATTERN = r"((?:FAT|ALIS-FAT|ALIS-IADE|FAT-IADE)-\d{4}-\d+)"
+# Shipped earlier; group 1 captured only the prefix as the document name.
 LEGACY_INVOICE_PATTERN = r"(FAT|ALIS-FAT|ALIS-IADE|FAT-IADE)-(\d{4})-(\d+)"
 _REPEAT_OPS = {
 	sre_constants.MAX_REPEAT,

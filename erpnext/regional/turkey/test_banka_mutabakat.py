@@ -749,7 +749,10 @@ class TestMutabakatKurali(IntegrationTestCase):
 			"TR Mutabakat Kurali", "Fatura No Regex", "aciklama_desen", kural_module.LEGACY_INVOICE_PATTERN
 		)
 		kural_module.install_default_rules()
+		# Reload through a full save so Frappe's HTML sanitizing of the field is exercised.
 		rule = frappe.get_doc("TR Mutabakat Kurali", "Fatura No Regex")
+		rule.save()
+		rule.reload()
 		self.assertEqual(rule.aciklama_desen, kural_module.DEFAULT_INVOICE_PATTERN)
 		with patch.object(kural_module.TRMutabakatKurali, "_find_document") as find:
 			rule.match({"description": "FAT-2026-00500 odeme"})
