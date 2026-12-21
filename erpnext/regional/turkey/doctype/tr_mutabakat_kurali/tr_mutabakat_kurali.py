@@ -14,6 +14,7 @@ from itertools import chain, combinations
 from typing import TYPE_CHECKING
 
 import frappe
+import regex
 from frappe import _
 from frappe.model.document import Document
 from frappe.query_builder.functions import Abs, Sum
@@ -28,6 +29,8 @@ except ImportError:  # Python < 3.11
 
 MAX_REGEX_LENGTH = 256
 MAX_REGEX_INPUT = 500
+# Structural checks cannot bound polynomial backtracking; every rule search is also time-limited.
+REGEX_TIMEOUT_SECONDS = 0.2
 MAX_VARIABLE_REPEATS = 2
 MAX_ALTERNATIONS = 2
 CANDIDATE_PAGE_SIZE = 100
@@ -145,8 +148,12 @@ class TRMutabakatKurali(Document):
 		# Rules saved before structural validation must not reach the backtracking engine.
 		if not self.aciklama_desen or unsafe_regex_reason(self.aciklama_desen):
 			return None
-		pattern = re.compile(self.aciklama_desen)
-		match = pattern.search(aciklama, 0, MAX_REGEX_INPUT)
+		try:
+			match = regex.compile(self.aciklama_desen).search(
+				aciklama, 0, MAX_REGEX_INPUT, timeout=REGEX_TIMEOUT_SECONDS
+			)
+		except (regex.error, TimeoutError):
+			return None
 		if not match:
 			return None
 		# A match ending at the artificial cut-off may hold a truncated document number.

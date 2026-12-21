@@ -29,6 +29,9 @@ dependencies = [
     # Pulls pdfminer.six (parsing), Pillow, and pypdfium2 (render backend for
     # Page.to_image) - all pure-Python wheels, no system binaries required.
     "pdfplumber>=0.11.0",
+
+    # Bank reconciliation rules run user regexes with a timeout, which `re` cannot enforce.
+    "regex>=2025.9.1",
 ]
 
 [build-system]

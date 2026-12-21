@@ -656,7 +656,7 @@ class TestMutabakatKurali(IntegrationTestCase):
 		rule = frappe.get_doc(
 			{"doctype": "TR Mutabakat Kurali", "kural_tipi": "regex", "aciklama_desen": "^(a+)+$"}
 		)
-		with patch.object(module.re, "compile", wraps=module.re.compile) as compiled:
+		with patch.object(module.regex, "compile", wraps=module.regex.compile) as compiled:
 			self.assertIsNone(rule.match({"description": "a" * 40 + "!"}))
 		compiled.assert_not_called()
 
@@ -733,10 +733,27 @@ class TestMutabakatKurali(IntegrationTestCase):
 				rule = frappe.get_doc(
 					{"doctype": "TR Mutabakat Kurali", "kural_tipi": "regex", "aciklama_desen": pattern}
 				)
-				with patch.object(kural_module.re, "compile") as compiled:
+				with patch.object(kural_module.regex, "compile") as compiled:
 					self.assertIsNone(rule.match({"description": "a"}))
 				compiled.assert_not_called()
 		kural_module.validate_rule_constraints("regex", r"(?P<name>SINV-\d{4}-\d{5})\s+\w+", 0, 0)
+
+	def test_polynomial_backtracking_is_cut_off_by_the_search_timeout(self):
+		import time
+
+		# Both pass the structural checks yet take tens of seconds on 500 characters with `re`.
+		for pattern in (r".*.*((a{1}){125})X", r"(a|aa)(a|aa).*.*((a{1}){120})X"):
+			with self.subTest(pattern=pattern):
+				kural_module.validate_rule_constraints("regex", pattern, 0, 0)
+				rule = frappe.get_doc(
+					{"doctype": "TR Mutabakat Kurali", "kural_tipi": "regex", "aciklama_desen": pattern}
+				)
+				with patch.object(kural_module.TRMutabakatKurali, "_find_document") as find:
+					started = time.monotonic()
+					self.assertIsNone(rule.match({"description": "a" * 600}))
+					elapsed = time.monotonic() - started
+				find.assert_not_called()
+				self.assertLess(elapsed, kural_module.REGEX_TIMEOUT_SECONDS + 1)
 
 	def test_concatenated_ambiguous_alternatives_are_rejected(self):
 		with self.assertRaises(frappe.ValidationError):
