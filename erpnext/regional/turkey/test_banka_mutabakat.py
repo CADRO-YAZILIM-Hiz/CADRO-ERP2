@@ -576,7 +576,10 @@ class TestMutabakatKurali(IntegrationTestCase):
 			get_target_document_amount("Payment Entry", {"paid_amount_after_tax": 1250.5}, incoming=False),
 			1250.5,
 		)
-		self.assertEqual(get_target_document_amount("Sales Invoice", {"grand_total": 1250.5}), 1250.5)
+		self.assertEqual(
+			get_target_document_amount("Sales Invoice", {"grand_total": 1250.5, "outstanding_amount": 250.5}),
+			250.5,
+		)
 
 	def test_incoming_payment_uses_bank_side_amount_only(self):
 		from erpnext.regional.turkey.doctype.tr_mutabakat_kurali.tr_mutabakat_kurali import (
