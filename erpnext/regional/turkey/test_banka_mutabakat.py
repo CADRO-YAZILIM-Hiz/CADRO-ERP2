@@ -938,12 +938,17 @@ class TestMutabakatKurali(IntegrationTestCase):
 		)
 		payment = frappe._dict(name="PE-1", received_amount_after_tax=1000)
 		payment.as_dict = lambda: payment
+		get_all = frappe.get_all
+
+		def payment_rows(doctype, *args, **kwargs):
+			return [("PE-1", 1000)] if doctype == "Payment Entry" else get_all(doctype, *args, **kwargs)
+
 		for deposit, expected in ((600, 600), (1000, None)):
 			with (
 				self.subTest(deposit=deposit),
 				patch.object(kural_module, "_allocated_amounts", return_value={"PE-1": 400}),
 				patch.object(kural_module, "_candidate_names", return_value=iter([])) as candidates,
-				patch.object(kural_module.frappe, "get_all", return_value=[("PE-1", 1000)]),
+				patch.object(kural_module.frappe, "get_all", side_effect=payment_rows),
 				patch.object(kural_module.frappe, "has_permission", return_value=True),
 				patch.object(kural_module.frappe, "get_doc", return_value=payment),
 			):
