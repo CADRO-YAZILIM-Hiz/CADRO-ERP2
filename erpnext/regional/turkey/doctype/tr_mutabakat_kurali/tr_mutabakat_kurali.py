@@ -255,6 +255,9 @@ class TRMutabakatKurali(Document):
 			je_side = get_journal_entry_side(bt)
 			if not je_side or doc.voucher_type == "Opening Entry":
 				return None
+			assigned = get_assigned_party(bt)
+			if assigned and {(row.party_type, row.party) for row in doc.accounts if row.party} != {assigned}:
+				return None
 			total = get_journal_bank_amount(doc.name, je_side)
 		else:
 			total = get_target_document_amount(self.hedef_doctype, doc.as_dict(), incoming=incoming)
@@ -325,7 +328,12 @@ class TRMutabakatKurali(Document):
 				return None
 			allocated = _allocated_amounts(self.hedef_doctype, je_side[0])
 			candidates = _journal_entry_candidates(
-				je_side, amount_range[1], filters.get("company"), date_range, allocated
+				je_side,
+				amount_range[1],
+				filters.get("company"),
+				date_range,
+				allocated,
+				get_assigned_party(bt),
 			)
 		else:
 			if self.hedef_doctype in INVOICE_DOCTYPES:
@@ -371,6 +379,11 @@ def invoice_matches_direction(doctype: str, bt: dict) -> bool:
 	if doctype == "Sales Invoice":
 		return flt(bt.get("deposit")) > 0
 	return flt(bt.get("withdrawal")) > 0
+
+
+def get_assigned_party(bt: dict) -> tuple[str, str] | None:
+	party_type, party = bt.get("party_type"), bt.get("party")
+	return (party_type, party) if party_type and party else None
 
 
 def get_party_filters(doctype: str, bt: dict) -> dict | None:
@@ -489,8 +502,12 @@ def _journal_entry_candidates(
 	company: str | None,
 	date_range: list[str] | None,
 	allocated: dict[str, float] | None = None,
+	party: tuple[str, str] | None = None,
 ) -> Iterator[str]:
-	"""Uncleared Journal Entries whose bank ledger rows move money in the transaction's direction."""
+	"""Uncleared Journal Entries whose bank ledger rows move money in the transaction's direction.
+
+	For a transaction assigned to a party, the journal's party rows must name exactly that party.
+	"""
 	allocated = allocated or {}
 	je = frappe.qb.DocType("Journal Entry")
 	gle = frappe.qb.DocType("GL Entry")
@@ -511,6 +528,11 @@ def _journal_entry_candidates(
 		base = base.where(je.company == company)
 	if date_range:
 		base = base.where(je.posting_date.between(date_range[0], date_range[1]))
+	if party:
+		jea = frappe.qb.DocType("Journal Entry Account")
+		party_rows = frappe.qb.from_(jea).select(jea.parent).where(jea.party.notnull() & (jea.party != ""))
+		same = (jea.party_type == party[0]) & (jea.party == party[1])
+		base = base.where(je.name.isin(party_rows.where(same))).where(je.name.notin(party_rows.where(~same)))
 	query = base.where(je.name.notin(list(allocated))) if allocated else base
 	query = (
 		query.select(je.name)

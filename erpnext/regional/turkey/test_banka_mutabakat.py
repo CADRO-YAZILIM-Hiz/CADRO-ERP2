@@ -1283,6 +1283,52 @@ class TestMutabakatBankSide(IntegrationTestCase):
 				result = self._rule(rule_type, pattern).match(transaction)
 				self.assertEqual((result["name"], result["grand_total"]), (journal.name, expected))
 
+	def test_journal_party_rows_must_name_exactly_the_assigned_party(self):
+		receivable = frappe.db.get_value(
+			"Account", {"company": self.company, "account_type": "Receivable", "is_group": 0}
+		)
+		customer, other = (
+			frappe.get_doc(
+				{"doctype": "Customer", "customer_name": f"CADRO JE {label} {frappe.generate_hash(length=6)}"}
+			)
+			.insert(ignore_permissions=True)
+			.name
+			for label in "AB"
+		)
+		journal = (
+			frappe.get_doc(
+				{
+					"doctype": "Journal Entry",
+					"company": self.company,
+					"posting_date": "2027-01-15",
+					"accounts": [
+						{"account": self.bank, "debit_in_account_currency": 600},
+						{
+							"account": receivable,
+							"credit_in_account_currency": 600,
+							"party_type": "Customer",
+							"party": customer,
+						},
+					],
+				}
+			)
+			.insert(ignore_permissions=True)
+			.submit()
+		)
+		for rule_type, pattern in (("keyword", "EFT"), ("regex", r"JE (\S+)")):
+			with self.subTest(rule_type=rule_type):
+				rule = self._rule(rule_type, pattern)
+				transaction = self._transaction(f"EFT JE {journal.name}", self.bank)
+				for party, expected in ((customer, journal.name), (other, None)):
+					result = rule.match({**transaction, "party_type": "Customer", "party": party})
+					self.assertEqual(result and result["name"], expected)
+		# A journal without party rows cannot confirm the party assigned to the transaction.
+		plain = self._journal([(self.bank, 700)])
+		transaction = {**self._transaction(f"EFT JE {plain.name}", self.bank), "deposit": 700}
+		rule = self._rule("regex", r"JE (\S+)")
+		self.assertIsNone(rule.match({**transaction, "party_type": "Customer", "party": customer}))
+		self.assertEqual(rule.match(transaction)["name"], plain.name)
+
 	def test_partially_allocated_journal_matches_only_its_remaining_amount(self):
 		journal = self._journal([(self.bank, 1000)])
 		frappe.get_doc({"doctype": "Bank", "bank_name": "CADRO Test Bankasi"}).insert(
