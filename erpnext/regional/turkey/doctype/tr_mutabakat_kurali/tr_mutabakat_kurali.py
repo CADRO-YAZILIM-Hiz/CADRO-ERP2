@@ -35,6 +35,8 @@ MAX_VARIABLE_REPEATS = 2
 MAX_ALTERNATIONS = 2
 CANDIDATE_PAGE_SIZE = 100
 MIN_MATCH_AMOUNT = 0.01
+# Currency columns are stored as decimal(21, 9).
+STORED_AMOUNT_PRECISION = 9
 INVOICE_DOCTYPES = ("Sales Invoice", "Purchase Invoice")
 # Vouchers Bank Transactions allocate against; ERPNext subtracts earlier allocations before matching.
 VOUCHER_DOCTYPES = ("Payment Entry", "Journal Entry")
@@ -258,7 +260,7 @@ class TRMutabakatKurali(Document):
 			total = get_target_document_amount(self.hedef_doctype, doc.as_dict(), incoming=incoming)
 		if self.hedef_doctype in VOUCHER_DOCTYPES:
 			allocated = _allocated_amounts(self.hedef_doctype, bt["bank_gl_account"], [doc.name])
-			total -= allocated.get(doc.name, 0)
+			total = remaining_amount(total, allocated.get(doc.name, 0))
 		posting_date = getattr(doc, "posting_date", getattr(doc, "transaction_date", None))
 		amount = flt(bt.get("deposit", 0) or -flt(bt.get("withdrawal", 0)))
 		if total <= 0 or abs(total - abs(amount)) > (
@@ -351,7 +353,7 @@ class TRMutabakatKurali(Document):
 			total = get_journal_bank_amount(doc.name, je_side)
 		else:
 			total = get_target_document_amount(self.hedef_doctype, doc.as_dict(), incoming=incoming)
-		total -= allocated.get(doc.name, 0)
+		total = remaining_amount(total, allocated.get(doc.name, 0))
 		return {
 			"doctype": self.hedef_doctype,
 			"name": doc.name,
@@ -452,10 +454,18 @@ def _allocated_amounts(doctype: str, account: str, names: list[str] | None = Non
 	return {name: flt(total) for name, total in query.run() if flt(total) > 0}
 
 
+def remaining_amount(gross: float, allocated: float) -> float:
+	"""Unallocated voucher amount, rounded to the stored precision so binary float error cannot
+	push an exact remainder (1000.02 - 0.70) outside a zero-tolerance range."""
+	return flt(flt(gross) - flt(allocated), STORED_AMOUNT_PRECISION)
+
+
 def _within_remaining(rows, allocated: dict[str, float], amount_bounds: list[float]) -> list[str]:
 	"""Names of (name, gross) rows whose unallocated remainder lies within the bounds."""
 	return sorted(
-		name for name, gross in rows if amount_bounds[0] <= flt(gross) - allocated[name] <= amount_bounds[1]
+		name
+		for name, gross in rows
+		if amount_bounds[0] <= remaining_amount(gross, allocated[name]) <= amount_bounds[1]
 	)
 
 

@@ -954,6 +954,11 @@ class TestMutabakatKurali(IntegrationTestCase):
 		)
 
 	def test_partially_allocated_payment_matches_only_its_remaining_amount(self):
+		# 1000.02 - 0.70 is 999.3199999999999 in binary floating point.
+		self.assertEqual(kural_module.remaining_amount(1000.02, 0.7), 999.32)
+		self.assertEqual(
+			kural_module._within_remaining([("PE-2", 1000.02)], {"PE-2": 0.7}, [999.32, 999.32]), ["PE-2"]
+		)
 		rule = frappe.get_doc(
 			{
 				"doctype": "TR Mutabakat Kurali",
