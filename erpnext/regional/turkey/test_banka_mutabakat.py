@@ -1284,6 +1284,11 @@ class TestMutabakatBankSide(IntegrationTestCase):
 				self.assertEqual((result["name"], result["grand_total"]), (journal.name, expected))
 
 	def test_journal_party_rows_must_name_exactly_the_assigned_party(self):
+		# Party Types are setup-wizard fixtures, absent from a bare test site.
+		if not frappe.db.exists("Party Type", "Customer"):
+			frappe.get_doc(
+				{"doctype": "Party Type", "party_type": "Customer", "account_type": "Receivable"}
+			).insert(ignore_permissions=True)
 		receivable = frappe.db.get_value(
 			"Account", {"company": self.company, "account_type": "Receivable", "is_group": 0}
 		)
