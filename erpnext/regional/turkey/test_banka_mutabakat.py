@@ -899,6 +899,37 @@ class TestMutabakatKurali(IntegrationTestCase):
 			)
 			self.assertIsNone(rule._find_document("SINV-1", {"deposit": 100, "currency": "TRY"}))
 
+	def test_named_lookup_never_returns_an_unreadable_document(self):
+		rule = frappe.get_doc(
+			{
+				"doctype": "TR Mutabakat Kurali",
+				"kural_tipi": "regex",
+				"hedef_doctype": "Sales Invoice",
+				"tutar_tolerans": 0,
+				"tarih_tolerans_gun": 0,
+			}
+		)
+		invoice = frappe._dict(
+			name="SINV-1",
+			docstatus=1,
+			currency="TRY",
+			party_account_currency="TRY",
+			outstanding_amount=40,
+			is_return=0,
+		)
+		invoice.as_dict = lambda: invoice
+		transaction = {"deposit": 40, "currency": "TRY"}
+		with (
+			patch.object(kural_module.frappe.db, "exists", return_value=True),
+			patch.object(kural_module.frappe, "get_doc", return_value=invoice),
+		):
+			for readable in (True, False):
+				with self.subTest(readable=readable):
+					invoice.has_permission = MagicMock(return_value=readable)
+					result = rule._find_document("SINV-1", transaction)
+					self.assertEqual(result and result["name"], "SINV-1" if readable else None)
+					invoice.has_permission.assert_called_once_with("read")
+
 	def test_assigned_party_is_enforced_on_targets(self):
 		assigned = {"party_type": "Customer", "party": "CUST-A"}
 		self.assertEqual(kural_module.get_party_filters("Sales Invoice", assigned), {"customer": "CUST-A"})
