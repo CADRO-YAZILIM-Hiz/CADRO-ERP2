@@ -120,7 +120,7 @@
  "index_web_pages_for_search": 0,
  "istable": 0,
  "links": [],
- "modified": "2026-11-29 00:00:00.000000",
+ "modified": "2026-12-21 00:00:00.000000",
  "modified_by": "Administrator",
  "module": "Regional",
  "name": "TR Mutabakat Kurali",
@@ -140,6 +140,14 @@
   {
    "read": 1,
    "role": "Muhasebe Uzmanı"
+  },
+  {
+   "read": 1,
+   "role": "Accounts Manager"
+  },
+  {
+   "read": 1,
+   "role": "Accounts User"
   }
  ],
  "quick_entry": 1,

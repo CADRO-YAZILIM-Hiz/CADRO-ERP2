@@ -12,15 +12,30 @@ import re
 from typing import TYPE_CHECKING
 
 import frappe
-from frappe.model.document import Document
 from frappe import _
-from frappe.utils import flt, add_days, getdate
+from frappe.model.document import Document
+from frappe.utils import add_days, flt, getdate
+
+from erpnext.regional.turkey.doctype.tr_mutabakat_kurali.tr_mutabakat_kurali import (
+	TRMutabakatKurali as TurkeyTRMutabakatKurali,
+)
+from erpnext.regional.turkey.doctype.tr_mutabakat_kurali.tr_mutabakat_kurali import (
+	apply_matching_rules,
+	find_multi_transaction_match,
+	install_default_rules,
+	validate_mutabakat_account_scope,
+	validate_mutabakat_setup_permission,
+	validate_rule_constraints,
+	validate_target_document_permission,
+)
+
+TRMutabakatKurali = TurkeyTRMutabakatKurali
 
 if TYPE_CHECKING:
 	from frappe.types import DF
 
 
-class TRMutabakatKurali(Document):
+class _LegacyTRMutabakatKurali(Document):
 	"""Banka mutabakat kurali."""
 
 	# begin: auto-generated types
@@ -28,8 +43,7 @@ class TRMutabakatKurali(Document):
 	aktif: DF.Check
 	bank_account: DF.Link | None
 	hedef_doctype: DF.Literal[
-		"", "Sales Invoice", "Purchase Invoice", "Payment Entry",
-		"Journal Entry", "Customer", "Supplier"
+		"", "Sales Invoice", "Purchase Invoice", "Payment Entry", "Journal Entry", "Customer", "Supplier"
 	]
 	kural_adi: DF.Data
 	kural_tipi: DF.Literal["regex", "keyword", "iban", "amount_exact"]
@@ -54,18 +68,18 @@ class TRMutabakatKurali(Document):
 		"""Banka işlemini bu kuralla eşleştirmeye çalış.
 
 		Args:
-			bank_transaction: {
-				"description": str,
-				"amount": float,
-				"date": str,
-				"deposit": float,
-				"withdrawal": float,
-				"iban": str | None,
-				"bank_party_name": str | None,
-			}
+		        bank_transaction: {
+		                "description": str,
+		                "amount": float,
+		                "date": str,
+		                "deposit": float,
+		                "withdrawal": float,
+		                "iban": str | None,
+		                "bank_party_name": str | None,
+		        }
 
 		Returns:
-			Eşleşen belge bilgisi dict veya None
+		        Eşleşen belge bilgisi dict veya None
 		"""
 		aciklama = bank_transaction.get("description", "")
 		if not aciklama:
@@ -116,9 +130,7 @@ class TRMutabakatKurali(Document):
 			return None
 
 		# Bank Account'tan IBAN'a göre karşı taraf bul
-		bank_account = frappe.db.get_value(
-			"Bank Account", {"iban": iban}, ["party_type", "party"]
-		)
+		bank_account = frappe.db.get_value("Bank Account", {"iban": iban}, ["party_type", "party"])
 		if bank_account and bank_account[0]:
 			return {
 				"party_type": bank_account[0],
@@ -182,15 +194,20 @@ class TRMutabakatKurali(Document):
 
 		filters = {
 			"docstatus": 1,
-			"grand_total": ["between", [abs(amount) - self.tutar_tolerans, abs(amount) + self.tutar_tolerans]],
+			"grand_total": [
+				"between",
+				[abs(amount) - self.tutar_tolerans, abs(amount) + self.tutar_tolerans],
+			],
 		}
 
 		if self.tarih_tolerans_gun > 0 and bt.get("date"):
 			bt_date = getdate(bt["date"])
 			filters["posting_date"] = [
 				"between",
-				[add_days(bt_date, -self.tarih_tolerans_gun).isoformat(),
-				 add_days(bt_date, self.tarih_tolerans_gun).isoformat()],
+				[
+					add_days(bt_date, -self.tarih_tolerans_gun).isoformat(),
+					add_days(bt_date, self.tarih_tolerans_gun).isoformat(),
+				],
 			]
 
 		docs = frappe.db.get_all(
@@ -211,16 +228,15 @@ class TRMutabakatKurali(Document):
 		return None
 
 
-@frappe.whitelist()
 @frappe.validate_and_sanitize_search_inputs
-def apply_matching_rules(docname: str) -> dict:
+def _legacy_apply_matching_rules(docname: str) -> dict:
 	"""Bank Transaction'a tüm aktif kuralları uygula.
 
 	Args:
-		docname: Bank Transaction doküman adı
+	        docname: Bank Transaction doküman adı
 
 	Returns:
-		Eşleşme sonuçları dict
+	        Eşleşme sonuçları dict
 	"""
 	bt = frappe.get_doc("Bank Transaction", docname)
 
@@ -254,8 +270,7 @@ def apply_matching_rules(docname: str) -> dict:
 	return {"rule": None, "match": None}
 
 
-@frappe.whitelist()
-def install_default_rules() -> int:
+def _legacy_install_default_rules() -> int:
 	"""Varsayılan mutabakat kurallarını yükle."""
 	defaults = [
 		{
