@@ -17,7 +17,7 @@ import frappe
 import regex
 from frappe import _
 from frappe.model.document import Document
-from frappe.query_builder.functions import Abs, Sum
+from frappe.query_builder.functions import Abs, Replace, Sum, Upper
 from frappe.utils import add_days, flt, getdate
 
 try:
@@ -176,17 +176,28 @@ class TRMutabakatKurali(Document):
 		return None
 
 	def _match_iban(self, bt: dict) -> dict | None:
-		iban = bt.get("iban", "")
+		iban = normalize_iban(bt.get("iban"))
 		if not iban:
 			return None
-		bank_account = frappe.db.get_value(
-			"Bank Account", {"iban": iban}, ["party_type", "party", "name"], as_dict=True
+		ba = frappe.qb.DocType("Bank Account")
+		accounts = (
+			frappe.qb.from_(ba)
+			.select(ba.name, ba.party_type, ba.party, ba.is_company_account, ba.disabled)
+			.where(Replace(Upper(ba.iban), " ", "") == iban)
+			.run(as_dict=True)
 		)
-		if not bank_account:
+		# An IBAN has a single owner: records naming different owners, or the company itself, are a
+		# data conflict that must not be resolved by picking one of them.
+		owners = {(row.party_type, row.party) for row in accounts}
+		if len(owners) != 1 or any(row.is_company_account for row in accounts):
 			return None
-		counterparty_doctype = bank_account.party_type
-		counterparty_name = bank_account.party
-		if counterparty_doctype not in ("Customer", "Supplier"):
+		if all(row.disabled for row in accounts):
+			return None
+		counterparty_doctype, counterparty_name = owners.pop()
+		if counterparty_doctype not in ("Customer", "Supplier") or not counterparty_name:
+			return None
+		assigned = (bt.get("party_type"), bt.get("party"))
+		if all(assigned) and assigned != (counterparty_doctype, counterparty_name):
 			return None
 		if not frappe.db.exists(counterparty_doctype, counterparty_name):
 			return None
@@ -195,10 +206,9 @@ class TRMutabakatKurali(Document):
 			counterparty_doctype, counterparty_name, counterparty.has_permission("read")
 		):
 			return None
-		counterparty_bank_account = frappe.get_doc("Bank Account", bank_account.name)
-		if not counterparty_bank_account.has_permission("read"):
+		if not all(frappe.has_permission("Bank Account", "read", doc=row.name) for row in accounts):
 			return None
-		return {"party_type": bank_account.party_type, "party": bank_account.party, "match_type": "iban"}
+		return {"party_type": counterparty_doctype, "party": counterparty_name, "match_type": "iban"}
 
 	def _match_amount_exact(self, bt: dict) -> dict | None:
 		amount = flt(bt.get("deposit", 0) or -flt(bt.get("withdrawal", 0)))
@@ -348,6 +358,10 @@ class TRMutabakatKurali(Document):
 			"grand_total": total,
 			"match_type": "keyword_amount",
 		}
+
+
+def normalize_iban(iban: str | None) -> str:
+	return "".join((iban or "").split()).upper()
 
 
 def invoice_matches_direction(doctype: str, bt: dict) -> bool:

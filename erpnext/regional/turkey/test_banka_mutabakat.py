@@ -1301,19 +1301,12 @@ class TestMutabakatIbanPermission(IntegrationTestCase):
 			.name
 			for name in ("CADRO IBAN Gizli", "CADRO IBAN Acik")
 		)
-		bank = frappe.get_doc({"doctype": "Bank", "bank_name": f"CADRO IBAN Bank {suffix}"}).insert(
-			ignore_permissions=True
+		self.bank = (
+			frappe.get_doc({"doctype": "Bank", "bank_name": f"CADRO IBAN Bank {suffix}"})
+			.insert(ignore_permissions=True)
+			.name
 		)
-		frappe.get_doc(
-			{
-				"doctype": "Bank Account",
-				"account_name": f"CADRO IBAN {suffix}",
-				"bank": bank.name,
-				"party_type": "Customer",
-				"party": self.customer,
-				"iban": self.iban,
-			}
-		).insert(ignore_permissions=True)
+		self.account = self._add_account(self.customer).name
 		self.user = f"cadro-iban-{suffix}@example.com"
 		frappe.get_doc(
 			{
@@ -1326,6 +1319,41 @@ class TestMutabakatIbanPermission(IntegrationTestCase):
 		).insert(ignore_permissions=True)
 		self.rule = frappe.get_doc({"doctype": "TR Mutabakat Kurali", "kural_tipi": "iban"})
 		self.transaction = {"description": "EFT GELEN", "iban": self.iban, "deposit": 100}
+		self.expected = {"party_type": "Customer", "party": self.customer, "match_type": "iban"}
+
+	def _add_account(self, party):
+		return frappe.get_doc(
+			{
+				"doctype": "Bank Account",
+				"account_name": f"CADRO IBAN {frappe.generate_hash(length=8)}",
+				"bank": self.bank,
+				"party_type": "Customer",
+				"party": party,
+				"iban": self.iban,
+			}
+		).insert(ignore_permissions=True)
+
+	def test_iban_written_with_spaces_or_lowercase_matches(self):
+		spaced = " ".join(self.iban[i : i + 4] for i in range(0, len(self.iban), 4)).lower()
+		self.assertEqual(self.rule.match({**self.transaction, "iban": spaced}), self.expected)
+
+	def test_iban_recorded_for_two_owners_is_not_matched(self):
+		self._add_account(self.customer)
+		self.assertEqual(self.rule.match(self.transaction), self.expected)
+		# One IBAN belongs to one owner; a second owner is a data conflict, not a choice.
+		self._add_account(self.other_customer)
+		self.assertIsNone(self.rule.match(self.transaction))
+
+	def test_iban_owner_must_agree_with_an_assigned_party(self):
+		assigned = {"party_type": "Customer"}
+		self.assertIsNone(self.rule.match({**self.transaction, **assigned, "party": self.other_customer}))
+		self.assertEqual(
+			self.rule.match({**self.transaction, **assigned, "party": self.customer}), self.expected
+		)
+
+	def test_disabled_iban_record_is_not_matched(self):
+		frappe.db.set_value("Bank Account", self.account, "disabled", 1)
+		self.assertIsNone(self.rule.match(self.transaction))
 
 	def test_readable_counterparty_is_returned(self):
 		frappe.set_user(self.user)
