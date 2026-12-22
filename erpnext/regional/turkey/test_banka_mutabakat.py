@@ -1119,6 +1119,14 @@ class TestMutabakatKurali(IntegrationTestCase):
 		self.assertEqual(apply(), {"rule": None, "match": None})
 		rule.match.assert_not_called()
 
+		# A rule bound to another bank account must never run for this transaction.
+		transaction.bank_account = "BA-1"
+		rule.bank_account = "BA-2"
+		self.assertEqual(apply(), {"rule": None, "match": None})
+		rule.match.assert_not_called()
+		rule.bank_account = "BA-1"
+		self.assertEqual(apply()["match"], {"name": "JV-1"})
+
 	def test_bank_reconciliation_roles_can_read_but_not_change_rules(self):
 		meta = frappe.get_meta("TR Mutabakat Kurali", cached=False)
 		for role in ("Accounts User", "Accounts Manager"):
