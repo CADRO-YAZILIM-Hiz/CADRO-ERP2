@@ -12,7 +12,8 @@ Usage (from the repository root):
     export CADRO_IMAGE_TAG="$(python scripts/cadro_version.py)"     # bash
 
 The tag is `<commit>` of a clean checkout and `<commit>-dirty` when tracked files have uncommitted
-changes; a `-dirty` image does not correspond to any commit and must not be released. With
+changes or non-ignored untracked files exist (the image copies whole source trees, so those would be
+built in); a `-dirty` image does not correspond to any commit and must not be released. With
 `--require-clean` the script exits with status 1 instead of printing a `-dirty` tag.
 """
 
@@ -42,7 +43,7 @@ def commit() -> str:
 
 
 def is_dirty() -> bool:
-	return bool(_git("status", "--porcelain", "--untracked-files=no"))
+	return bool(_git("status", "--porcelain", "--untracked-files=normal"))
 
 
 def image_tag() -> str:
@@ -73,7 +74,7 @@ def main(argv: list[str] | None = None) -> int:
 
 	try:
 		if args.require_clean and is_dirty():
-			print("ERROR: tracked files have uncommitted changes", file=sys.stderr)
+			print("ERROR: the checkout has uncommitted or untracked changes", file=sys.stderr)
 			return 1
 		print(json.dumps(release_record(), indent=2) if args.report else image_tag())
 	except (RuntimeError, OSError, KeyError, ValueError) as exc:

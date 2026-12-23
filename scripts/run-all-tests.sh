@@ -1,7 +1,11 @@
 #!/bin/bash
 # CADRO-ERP2 Full Test Suite
-# Run: docker exec cadro-bench bash /home/frappe/cadro-data/frappe-bench/apps/erpnext/scripts/run-all-tests.sh
+# The image does not ship this runner; copy it and cleanup_e2e.py into the container first:
+#   docker cp scripts/run-all-tests.sh cadro-bench:/home/frappe/scripts/
+#   docker cp scripts/cleanup_e2e.py cadro-bench:/home/frappe/scripts/
+#   docker exec cadro-bench bash /home/frappe/scripts/run-all-tests.sh
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BENCH_DIR="/home/frappe/cadro-data/frappe-bench"
 SITE="cadro-pilot.localhost"
 export PATH="/home/frappe/.local/bin:${BENCH_DIR}/env/bin:/usr/local/bin:/usr/bin:/bin"
@@ -23,7 +27,8 @@ run_module() {
     echo "--- $name ---"
     OUTPUT=$(cd ${BENCH_DIR} && bench --site ${SITE} run-tests --module "${MODULE_BASE}.${module}" 2>&1)
     # Show detailed output for failures
-    if echo "$OUTPUT" | grep -q "^OK$"; then
+    # unittest ends a successful run with "OK" or "OK (skipped=N)".
+    if echo "$OUTPUT" | grep -qE "^OK( \(skipped=[0-9]+\))?$"; then
         echo "$OUTPUT" | grep -E "Ran|OK" | tail -2
         echo "  ✅ $name PASS"
         PASS=$((PASS + 1))
@@ -46,7 +51,7 @@ run_module "Stok" "test_stok_unit"   # Stok en son — E2E şirketini kirletir
 echo ""
 echo "=== INTEGRATION TESTS (temiz DB gerekir) ==="
 echo "  Temizleniyor..."
-cd ${BENCH_DIR} && bench --site ${SITE} execute "exec(open('${BENCH_DIR}/apps/erpnext/scripts/cleanup_e2e.py').read())" 2>/dev/null || true
+cd ${BENCH_DIR} && bench --site ${SITE} execute "exec(open('${SCRIPT_DIR}/cleanup_e2e.py').read())" 2>/dev/null || true
 echo ""
 
 run_module "E2E Full Flow" "test_e2e_muhasebe"

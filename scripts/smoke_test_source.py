@@ -99,7 +99,7 @@ class SmokeTestFull(IntegrationTestCase):
 			"600.01",
 			"621.01",
 		]:
-			self.assertIsNotNone(_acc(n), f"Eksik TDHP hesabi: {n}")
+			self.assertTrue(_acc(n), f"Eksik TDHP hesabi: {n}")
 		print("  OK Sirket + 10 TDHP hesabi hazir")
 
 	def _kartlar(self):

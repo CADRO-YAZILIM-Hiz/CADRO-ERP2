@@ -19,6 +19,11 @@ from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
 SHA_PATTERN = __import__("re").compile(r"^[0-9a-f]{40}$")
+# Canonical repository first; the former owner still redirects for existing clones.
+CADRO_REPOSITORIES = ("CADRO-YAZILIM-Hiz/CADRO-ERP2", "emineturgay71-png/CADRO-ERP2")
+REMOTE_PATTERN = __import__("re").compile(
+	r"^(?:https://github\.com/|git@github\.com:)(?P<slug>[^/]+/[^/]+?)(?:\.git)?/?$"
+)
 
 
 def github_json(endpoint: str) -> dict[str, Any]:
@@ -58,17 +63,14 @@ def check(record: dict[str, Any], remote: str) -> int:
 	fork_repository = subprocess.run(
 		["git", "remote", "get-url", remote], cwd=ROOT, check=True, text=True, capture_output=True
 	).stdout.strip()
-	if fork_repository not in {
-		"https://github.com/emineturgay71-png/CADRO-ERP2.git",
-		"https://github.com/emineturgay71-png/CADRO-ERP2",
-		"git@github.com:emineturgay71-png/CADRO-ERP2.git",
-	}:
+	match = REMOTE_PATTERN.match(fork_repository)
+	if not match or match["slug"] not in CADRO_REPOSITORIES:
 		raise RuntimeError(f"Unexpected CADRO origin: {fork_repository}")
 	fork_commit = subprocess.run(
 		["git", "ls-remote", remote, "HEAD"], cwd=ROOT, check=True, text=True, capture_output=True
 	).stdout.split()[0]
 	upstream_commit = record["reference_commit"]
-	comparison = github_json(f"/repos/emineturgay71-png/CADRO-ERP2/compare/{upstream_commit}...{fork_commit}")
+	comparison = github_json(f"/repos/{match['slug']}/compare/{upstream_commit}...{fork_commit}")
 	if comparison.get("status") not in {"identical", "behind", "ahead", "diverged"}:
 		raise RuntimeError(f"Unexpected compare status: {comparison.get('status')}")
 	print(

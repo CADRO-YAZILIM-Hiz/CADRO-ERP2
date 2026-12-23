@@ -30,6 +30,14 @@ def parse_po_metadata(path: Path) -> dict[str, str]:
 	return metadata
 
 
+def _po_string(block: str, keyword: str) -> str | None:
+	"""Value of `keyword` including continuation lines (`msgid ""` followed by `"..."` lines)."""
+	match = re.search(rf'^{keyword}\s+"(.*)"\s*$((?:\n"(?:.*)"\s*$)*)', block, re.MULTILINE)
+	if not match:
+		return None
+	return match.group(1) + "".join(re.findall(r'^"(.*)"\s*$', match.group(2), re.MULTILINE))
+
+
 def parse_po_entries(path: Path) -> list[tuple[str, str, bool]]:
 	"""Return (msgid, msgstr, is_fuzzy) for each translation unit."""
 	entries: list[tuple[str, str, bool]] = []
@@ -40,13 +48,9 @@ def parse_po_entries(path: Path) -> list[tuple[str, str, bool]]:
 		if not block.strip() or "#" not in block:
 			continue
 		fuzzy = "#, fuzzy" in block
-		msgid_match = re.search(r'msgid\s+"(.*)"', block)
-		msgstr_match = re.search(r"msgstr\s+\"(.*)\"", block)
-		if msgid_match:
-			msgid = msgid_match.group(1)
-			msgstr = msgstr_match.group(1) if msgstr_match else ""
-			if msgid:  # skip header (empty msgid)
-				entries.append((msgid, msgstr, fuzzy))
+		msgid = _po_string(block, "msgid")
+		if msgid:  # skip header (empty msgid)
+			entries.append((msgid, _po_string(block, "msgstr") or "", fuzzy))
 	return entries
 
 

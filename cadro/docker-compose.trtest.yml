@@ -1,4 +1,6 @@
 # Parallel CADRO test stack (does not touch the existing "cadro" stack).
+# Every fixed container name and published port of cadro/docker-compose.yml is overridden here;
+# a different Compose project name alone does not isolate explicit container names.
 # Usage (from repo root):
 #   $env:SITE_NAME = "cadro-tr.localhost"
 #   docker compose -p cadro-trtest --project-directory . --env-file cadro/.env `
@@ -17,3 +19,22 @@ services:
     image: cadro-bench:tr-test
     ports: !override
       - "8002:8000"
+  socketio:
+    container_name: cadro-trtest-socketio
+    image: cadro-bench:tr-test
+  worker:
+    container_name: cadro-trtest-worker
+    image: cadro-bench:tr-test
+  scheduler:
+    container_name: cadro-trtest-scheduler
+    image: cadro-bench:tr-test
+  backup:
+    container_name: cadro-trtest-backup
+    image: cadro-bench:tr-test
+  control-plane:
+    container_name: cadro-trtest-control-plane
+    image: cadro-bench:tr-test
+  nginx:
+    container_name: cadro-trtest-nginx
+    ports: !override
+      - "8003:8001"

@@ -1,9 +1,11 @@
 # CADRO-ERP2 Performance Smoke Test (Locust-compatible)
 # Run: CADRO_PERF_USER=... CADRO_PERF_PASSWORD=... python test_performance.py
 
+import http.cookiejar
 import json
 import os
 import time
+import urllib.parse
 import urllib.request
 
 BASE = "http://cadro-pilot.localhost:8001"
@@ -13,6 +15,10 @@ HOST_HEADER = "cadro-pilot.localhost"
 class PerfResult:
 	def __init__(self):
 		self.results = []
+		# One cookie jar keeps the login session for every later request.
+		self.opener = urllib.request.build_opener(
+			urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar())
+		)
 
 	def measure(self, name, url, method="GET", data=None, iterations=10):
 		times = []
@@ -22,10 +28,13 @@ class PerfResult:
 				req = urllib.request.Request(
 					url, data=data, headers={"Host": HOST_HEADER, "Content-Type": "application/json"}
 				)
-				resp = urllib.request.urlopen(req, timeout=10)
+				resp = self.opener.open(req, timeout=10)
 				elapsed = time.time() - start
-				if resp.status == 200:
+				# A guest is redirected to /login, which also answers 200.
+				if resp.status == 200 and urllib.parse.urlparse(resp.geturl()).path != "/login":
 					times.append(elapsed)
+				else:
+					times.append(None)
 			except Exception:
 				times.append(None)
 
@@ -83,12 +92,13 @@ def run():
 		r.measure(name, f"{BASE}{path}", iterations=3)
 
 	# Backend reports (heavier)
-	r.measure(
-		"GL Entry count",
-		f"{BASE}/api/method/frappe.client.get_count?"
-		'doctype=GL Entry&filters=[["company","=","CADRO E2E Test A.Ş."]]',
-		iterations=3,
+	query = urllib.parse.urlencode(
+		{
+			"doctype": "GL Entry",
+			"filters": json.dumps([["company", "=", "CADRO E2E Test A.Ş."]], ensure_ascii=False),
+		}
 	)
+	r.measure("GL Entry count", f"{BASE}/api/method/frappe.client.get_count?{query}", iterations=3)
 
 	r.report()
 	return r

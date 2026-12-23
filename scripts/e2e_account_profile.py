@@ -94,40 +94,77 @@ def _ensure_e2e_customer_item():
 	frappe.db.commit()
 
 
+def company_defaults(company: str) -> frappe._dict:
+	"""Currency and default accounts of the selected company; fails instead of using _Test fixtures."""
+	values = frappe.db.get_value(
+		"Company",
+		company,
+		[
+			"default_currency",
+			"default_income_account",
+			"default_receivable_account",
+			"default_bank_account",
+			"default_cash_account",
+		],
+		as_dict=True,
+	)
+	if not values:
+		raise SystemExit(f"Company not found: {company}")
+	defaults = frappe._dict(
+		currency=values.default_currency,
+		income=values.default_income_account,
+		receivable=values.default_receivable_account,
+		bank=values.default_bank_account or values.default_cash_account,
+	)
+	if missing := [field for field, value in defaults.items() if not value]:
+		raise SystemExit(f"{company} has no default {', '.join(missing)} configured")
+	return defaults
+
+
+def selling_price_list(currency: str) -> str:
+	name = frappe.db.get_value("Price List", {"selling": 1, "enabled": 1, "currency": currency}, "name")
+	if name:
+		return name
+	return (
+		frappe.get_doc(
+			{
+				"doctype": "Price List",
+				"price_list_name": f"E2E Selling {currency}",
+				"currency": currency,
+				"selling": 1,
+			}
+		)
+		.insert()
+		.name
+	)
+
+
 # ────────────────────────────────────────────────────────────
 # 1. Basic invoice -> GL
 # ────────────────────────────────────────────────────────────
 def test_sales_invoice_gl(company: str):
 	_ensure_e2e_customer_item()
+	defaults = company_defaults(company)
 
-	price_list = frappe.db.get_value("Price List", {}, "name") or frappe.db.get_value(
-		"Price List", {"name": "Standard Selling"}, "name"
-	)
-	if not price_list:
-		frappe.get_doc(
-			{"doctype": "Price List", "price_list_name": "Standard Selling", "currency": "INR", "selling": 1}
-		).insert()
-		price_list = "Standard Selling"
 	inv = frappe.get_doc(
 		{
 			"doctype": "Sales Invoice",
 			"company": company,
 			"customer": "E2E Customer",
-			"debit_to": frappe.db.get_value("Company", company, "default_receivable_account")
-			or "Debtors - _TC",
+			"debit_to": defaults.receivable,
 			"update_stock": 0,
 			"posting_date": "2026-11-27",
 			"due_date": "2026-12-27",
-			"selling_price_list": price_list,
-			"price_list_currency": "INR",
+			"selling_price_list": selling_price_list(defaults.currency),
+			"price_list_currency": defaults.currency,
 			"plc_conversion_rate": 1.0,
-			"currency": "INR",
+			"currency": defaults.currency,
 			"items": [
 				{
 					"item_code": "E2E Service",
 					"qty": 1,
 					"rate": 100,
-					"income_account": "Sales - _TC",
+					"income_account": defaults.income,
 				}
 			],
 		}
@@ -140,7 +177,7 @@ def test_sales_invoice_gl(company: str):
 		filters={"voucher_type": "Sales Invoice", "voucher_no": inv.name},
 		fields=["account", "debit", "credit"],
 	)
-	check(any(g.account == "Sales - _TC" for g in gl), "Sales Invoice posts to income account")
+	check(any(g.account == defaults.income for g in gl), "Sales Invoice posts to income account")
 	check(any(g.account == inv.debit_to for g in gl), "Sales Invoice posts to debtor account")
 
 	inv.cancel()
@@ -175,6 +212,7 @@ def test_purchase_invoice_gl(company: str):
 # ────────────────────────────────────────────────────────────
 def test_payment_entry_gl(company: str):
 	_ensure_e2e_customer_item()
+	defaults = company_defaults(company)
 
 	pe = frappe.get_doc(
 		{
@@ -184,9 +222,8 @@ def test_payment_entry_gl(company: str):
 			"company": company,
 			"party_type": "Customer",
 			"party": "E2E Customer",
-			"paid_from": frappe.db.get_value("Company", company, "default_receivable_account")
-			or "Debtors - _TC",
-			"paid_to": frappe.db.get_value("Company", company, "default_bank_account") or "Cash - _TC",
+			"paid_from": defaults.receivable,
+			"paid_to": defaults.bank,
 			"paid_amount": 100,
 			"received_amount": 100,
 		}
@@ -219,11 +256,12 @@ def test_mandatory_dimension_gate(company: str):
 	).insert()
 
 	try:
-		entry = frappe._dict(account="Sales - _TC", company=company, cost_center=None)
+		entry = frappe._dict(account=company_defaults(company).income, company=company, cost_center=None)
 		validate_account_structure(entry)
-		print("  FAIL  Mandatory dimension gate should have blocked missing cost center")
 	except frappe.ValidationError:
 		print("  OK  Mandatory dimension gate blocks missing cost center")
+	else:
+		check(False, "Mandatory dimension gate should have blocked missing cost center")
 
 
 # ────────────────────────────────────────────────────────────
@@ -232,14 +270,15 @@ def test_mandatory_dimension_gate(company: str):
 def test_posting_profile_idempotency(company: str):
 	from erpnext.accounts.services.gl_posting_profile import resolve_posting_profile
 
+	income = company_defaults(company).income
 	frappe.get_doc(
 		{
 			"doctype": "GL Posting Profile",
 			"profile_name": "E2E-PROFILE-01",
 			"company": company,
 			"strict_mode": 0,
-			"default_debit_account": "Sales - _TC",
-			"default_credit_account": "Sales - _TC",
+			"default_debit_account": income,
+			"default_credit_account": income,
 			"rules": [],
 		}
 	).insert()

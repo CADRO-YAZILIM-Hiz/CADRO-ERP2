@@ -5,6 +5,8 @@ import frappe
 for name, dirname in [
 	("TR Stopaj", "tr_stopaj"),
 	("TR Doviz Takip", "tr_doviz_takip"),
+	# Child table of TR Gumruk Beyani; must exist before its parent.
+	("TR Gumruk Kalemi", "tr_gumruk_kalemi"),
 	("TR Gumruk Beyani", "tr_gumruk_beyani"),
 	("TR Denetim Iz Kaydi", "tr_denetim_iz_kaydi"),
 ]:

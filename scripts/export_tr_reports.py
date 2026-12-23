@@ -15,7 +15,7 @@ for name in report_names:
 	try:
 		doc = frappe.get_doc("Report", name)
 		data = doc.as_dict()
-		# Clean metadata fields
+		# Clean metadata fields; `doctype` stays, the fixture importer needs it.
 		for k in [
 			"owner",
 			"creation",
@@ -27,7 +27,6 @@ for name in report_names:
 			"_comments",
 			"_assign",
 			"_liked_by",
-			"doctype",
 			"__last_sync_on",
 			"doctype_to_sync",
 		]:
