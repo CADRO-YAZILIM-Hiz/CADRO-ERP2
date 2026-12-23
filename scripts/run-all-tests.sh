@@ -51,7 +51,10 @@ run_module "Stok" "test_stok_unit"   # Stok en son — E2E şirketini kirletir
 echo ""
 echo "=== INTEGRATION TESTS (temiz DB gerekir) ==="
 echo "  Temizleniyor..."
-cd ${BENCH_DIR} && bench --site ${SITE} execute "exec(open('${SCRIPT_DIR}/cleanup_e2e.py').read())" 2>/dev/null || true
+cd ${BENCH_DIR} && bench --site ${SITE} execute "exec(open('${SCRIPT_DIR}/cleanup_e2e.py').read())" || {
+    echo "  ❌ Cleanup failed; integration tests need a clean E2E company. Aborting."
+    exit 1
+}
 echo ""
 
 run_module "E2E Full Flow" "test_e2e_muhasebe"

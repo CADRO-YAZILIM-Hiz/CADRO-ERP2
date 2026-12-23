@@ -224,6 +224,9 @@ def test_payment_entry_gl(company: str):
 			"party": "E2E Customer",
 			"paid_from": defaults.receivable,
 			"paid_to": defaults.bank,
+			# Required when paid_to is a Bank-type account.
+			"reference_no": "E2E-PE-001",
+			"reference_date": "2026-11-27",
 			"paid_amount": 100,
 			"received_amount": 100,
 		}

@@ -31,6 +31,13 @@ services:
   backup:
     container_name: cadro-trtest-backup
     image: cadro-bench:tr-test
+    # Own backup directory and no off-host upload: the pilot's .last_verified_backup and upload
+    # destination must never see test backups.
+    environment:
+      CADRO_BACKUP_UPLOAD_COMMAND: ""
+    volumes: !override
+      - bench-data:/home/frappe/cadro-data
+      - ${CADRO_TRTEST_BACKUP_DIR:-./cadro/backups/trtest}:/backups
   control-plane:
     container_name: cadro-trtest-control-plane
     image: cadro-bench:tr-test

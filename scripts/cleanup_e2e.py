@@ -23,6 +23,8 @@ else:
 	record.company = c
 	# Run every deletion task now instead of through background workers.
 	record.process_in_single_transaction = 1
+	# insert() fills the doctypes-to-ignore list (masters such as Account); the delete list must follow it.
+	record.insert()
 	record.generate_to_delete_list()
 	record.submit()
 	frappe.db.commit()
