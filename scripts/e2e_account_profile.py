@@ -42,18 +42,10 @@ def check(condition: bool, label: str) -> None:
 		raise SystemExit(f"E2E check failed: {label}")
 
 
-def cleanup():
-	for doctype, pattern in [
-		("GL Posting Profile", ("profile_name", "E2E-%")),
-		("Account Structure", ("structure_name", "E2E-%")),
-	]:
-		if not frappe.db.table_exists(doctype):
-			continue
-		field, like = pattern
-		names = frappe.get_all(doctype, filters={field: ["like", like]}, pluck="name")
-		for name in names:
+def cleanup(company: str, created: list[tuple[str, str]]):
+	for doctype, name in reversed(created):
+		if frappe.db.get_value(doctype, name, "company") == company:
 			frappe.delete_doc(doctype, name, ignore_permissions=True)
-	frappe.db.commit()
 
 
 def enable_cadro_features(dry: bool):
@@ -246,10 +238,10 @@ def test_payment_entry_gl(company: str):
 # ────────────────────────────────────────────────────────────
 # 4. Mandatory dimension gate
 # ────────────────────────────────────────────────────────────
-def test_mandatory_dimension_gate(company: str):
+def test_mandatory_dimension_gate(company: str, created: list[tuple[str, str]]):
 	from erpnext.accounts.services.gl_structure_validator import validate_account_structure
 
-	frappe.get_doc(
+	structure = frappe.get_doc(
 		{
 			"doctype": "Account Structure",
 			"structure_name": "E2E-MANDATORY-DIM",
@@ -257,6 +249,7 @@ def test_mandatory_dimension_gate(company: str):
 			"segments": [{"dimension_fieldname": "cost_center", "mandatory": 1}],
 		}
 	).insert()
+	created.append(("Account Structure", structure.name))
 
 	try:
 		entry = frappe._dict(account=company_defaults(company).income, company=company, cost_center=None)
@@ -270,11 +263,11 @@ def test_mandatory_dimension_gate(company: str):
 # ────────────────────────────────────────────────────────────
 # 5. Posting profile idempotency
 # ────────────────────────────────────────────────────────────
-def test_posting_profile_idempotency(company: str):
+def test_posting_profile_idempotency(company: str, created: list[tuple[str, str]]):
 	from erpnext.accounts.services.gl_posting_profile import resolve_posting_profile
 
 	income = company_defaults(company).income
-	frappe.get_doc(
+	profile = frappe.get_doc(
 		{
 			"doctype": "GL Posting Profile",
 			"profile_name": "E2E-PROFILE-01",
@@ -285,6 +278,7 @@ def test_posting_profile_idempotency(company: str):
 			"rules": [],
 		}
 	).insert()
+	created.append(("GL Posting Profile", profile.name))
 
 	res1 = resolve_posting_profile(company, {"document_type": "Sales Invoice", "transaction_type": "Sales"})
 	res2 = resolve_posting_profile(company, {"document_type": "Sales Invoice", "transaction_type": "Sales"})
@@ -296,8 +290,19 @@ def main(argv: list[str] | None = None) -> int:
 	args = parse_args(argv)
 	frappe.init(site=args.site, sites_path=".")
 	frappe.connect()
+	created = []
+	original_settings = None
 	try:
 		frappe.set_user("Administrator")
+		settings = frappe.get_single("Accounts Settings")
+		original_settings = {
+			field: settings.get(field)
+			for field in (
+				"enable_cadro_posting_profile",
+				"cadro_posting_profile_dry_run",
+				"cadro_posting_profile_strict_mode",
+			)
+		}
 		enable_cadro_features(dry=True)
 
 		print("Sales Invoice GL", flush=True)
@@ -307,15 +312,23 @@ def main(argv: list[str] | None = None) -> int:
 		test_payment_entry_gl(args.company)
 
 		print("Mandatory dimension gate", flush=True)
-		test_mandatory_dimension_gate(args.company)
+		test_mandatory_dimension_gate(args.company, created)
 
 		print("Posting profile idempotency", flush=True)
-		test_posting_profile_idempotency(args.company)
+		test_posting_profile_idempotency(args.company, created)
 
 		print("\nPASS")
 	finally:
-		cleanup()
-		frappe.destroy()
+		try:
+			if original_settings is not None:
+				settings.update(original_settings)
+				settings.save(ignore_permissions=True)
+			try:
+				cleanup(args.company, created)
+			finally:
+				frappe.db.commit()
+		finally:
+			frappe.destroy()
 	return 0
 
 

@@ -227,11 +227,13 @@ strip_watch() {
     fi
 }
 
-# Realtime authenticates every socket by calling the web process. Without these it calls the
-# browser's Origin (https://<site>: nginx has no port-443 listener inside cadro-net) or its own
-# 127.0.0.1, while gunicorn runs in the bench service.
+# Realtime authenticates every socket by calling the web process.
 set_realtime_backend() {
-    bench set-config -g webserver_host "http://bench"
+    local host="http://127.0.0.1"
+    if [ "${ROLE}" = "web" ]; then
+        host="http://bench"
+    fi
+    bench set-config -g webserver_host "${host}"
     bench set-config -g webserver_port 8000
 }
 
