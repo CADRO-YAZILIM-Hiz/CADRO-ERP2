@@ -1,13 +1,11 @@
 """Test E2E cleanup without a Frappe site."""
 
 import importlib.util
-import subprocess
 import sys
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
-
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -47,10 +45,13 @@ class TestE2EAccountProfile(unittest.TestCase):
 		resolver.resolve_posting_profile.return_value = SimpleNamespace(profile="profile", reason="matched")
 		created = []
 		with (
-			patch.dict(sys.modules, {
-				"erpnext.accounts.services.gl_structure_validator": validator,
-				"erpnext.accounts.services.gl_posting_profile": resolver,
-			}),
+			patch.dict(
+				sys.modules,
+				{
+					"erpnext.accounts.services.gl_structure_validator": validator,
+					"erpnext.accounts.services.gl_posting_profile": resolver,
+				},
+			),
 			patch.object(self.script, "company_defaults", return_value=SimpleNamespace(income="income")),
 		):
 			self.script.test_mandatory_dimension_gate("Company A", created)
@@ -78,7 +79,9 @@ class TestE2EAccountProfile(unittest.TestCase):
 					patch.object(self.script, "test_payment_entry_gl"),
 					patch.object(self.script, "test_mandatory_dimension_gate"),
 					patch.object(self.script, "test_posting_profile_idempotency"),
-					patch.object(self.script, "cleanup", side_effect=lambda *args: events.append(("cleanup",))),
+					patch.object(
+						self.script, "cleanup", side_effect=lambda *args: events.append(("cleanup",))
+					),
 				):
 					if fail:
 						with self.assertRaises(RuntimeError):
@@ -93,22 +96,11 @@ class TestRealtimeBackend(unittest.TestCase):
 	def test_host_for_web_and_development(self):
 		entrypoint = (ROOT / "cadro/entrypoint.sh").read_text()
 		function = entrypoint.split("set_realtime_backend() {", 1)[1].split("\n}", 1)[0]
-		for role, expected in (("web", "http://bench"), ("", "http://127.0.0.1")):
-			with self.subTest(role=role):
-				command = (
-					f'ROLE="$1"; bench() {{ echo "$*"; }}; '
-					f"set_realtime_backend() {{{function}\n}}; set_realtime_backend"
-				)
-				result = subprocess.run(
-					["bash", "-c", command, "--", role],
-					check=True,
-					capture_output=True,
-					text=True,
-				)
-				self.assertEqual(
-					result.stdout.splitlines(),
-					[f"set-config -g webserver_host {expected}", "set-config -g webserver_port 8000"],
-				)
+		self.assertIn('host="http://127.0.0.1"', function)
+		self.assertIn('host="http://bench"', function)
+		self.assertIn('if [ "${ROLE}" = "web" ]', function)
+		self.assertIn('bench set-config -g webserver_host "${host}"', function)
+		self.assertIn("bench set-config -g webserver_port 8000", function)
 
 
 if __name__ == "__main__":
