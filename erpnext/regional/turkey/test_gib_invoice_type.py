@@ -65,7 +65,9 @@ class TestGIBInvoiceType(unittest.TestCase):
 		self.assertIn("<cac:WithholdingTaxTotal>", xml)
 		self.assertIn('<cbc:TaxableAmount currencyID="TRY">1000.00</cbc:TaxableAmount>', xml)
 		self.assertIn('<cbc:TaxAmount currencyID="TRY">70.00</cbc:TaxAmount>', xml)
-		self.assertIn("5015", xml)
+		self.assertIn("<cbc:TaxTypeCode>5015</cbc:TaxTypeCode>", xml)
+		self.assertIn("<cbc:ID>601</cbc:ID>", xml)
+		self.assertIn("<cbc:Name>STOPAJ</cbc:Name>", xml)
 
 	def test_istisna_xml_includes_exemption_reason_code(self):
 		invoice = {
@@ -88,6 +90,8 @@ class TestGIBInvoiceType(unittest.TestCase):
 		):
 			xml = self.adapter._build_ubl_tr_invoice(invoice)
 		self.assertIn("<cbc:TaxExemptionReasonCode>301</cbc:TaxExemptionReasonCode>", xml)
+		self.assertIn("<cbc:ID>0015</cbc:ID>", xml)
+		self.assertIn("<cbc:Name>KDV</cbc:Name>", xml)
 
 
 class TestGIBInvoiceDataForwarding(unittest.TestCase):

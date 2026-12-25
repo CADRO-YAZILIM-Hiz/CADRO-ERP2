@@ -195,7 +195,12 @@ class GIBEInvoiceAdapter(EInvoice):
             <cbc:TaxableAmount currencyID="{currency}">{float(invoice.get("net_total", 0)):.2f}</cbc:TaxableAmount>
             <cbc:TaxAmount currencyID="{currency}">{tax_total:.2f}</cbc:TaxAmount>
             <cac:TaxCategory>
+                <cbc:Percent>0.00</cbc:Percent>
                 <cbc:TaxExemptionReasonCode>{self._xml_escape(exemption_code)}</cbc:TaxExemptionReasonCode>
+                <cac:TaxScheme>
+                    <cbc:ID>0015</cbc:ID>
+                    <cbc:Name>KDV</cbc:Name>
+                </cac:TaxScheme>
             </cac:TaxCategory>
         </cac:TaxSubtotal>
     </cac:TaxTotal>"""
@@ -215,8 +220,10 @@ class GIBEInvoiceAdapter(EInvoice):
             <cbc:TaxAmount currencyID="{currency}">{withholding_amount:.2f}</cbc:TaxAmount>
             <cac:TaxCategory>
                 <cbc:Percent>{withholding_rate:.2f}</cbc:Percent>
+                <cbc:TaxTypeCode>{self._xml_escape(category)}</cbc:TaxTypeCode>
                 <cac:TaxScheme>
-                    <cbc:Name>{self._xml_escape(category)}</cbc:Name>
+                    <cbc:ID>601</cbc:ID>
+                    <cbc:Name>STOPAJ</cbc:Name>
                 </cac:TaxScheme>
             </cac:TaxCategory>
         </cac:TaxSubtotal>
