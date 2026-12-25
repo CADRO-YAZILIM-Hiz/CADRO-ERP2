@@ -177,6 +177,51 @@ class GIBEInvoiceAdapter(EInvoice):
 		# KDV toplamı
 		tax_total = float(invoice.get("total_taxes_and_charges", 0))
 
+		tax_total_xml = f"""    <cac:TaxTotal>
+        <cbc:TaxAmount currencyID="{currency}">{tax_total:.2f}</cbc:TaxAmount>
+    </cac:TaxTotal>"""
+
+		if invoice_type == "ISTISNA":
+			exemption_code = str(
+				invoice.get("tax_exemption_reason_code")
+				or invoice.get("exemption_reason_code")
+				or invoice.get("istisna_reason_code")
+				or ""
+			).strip()
+			if exemption_code:
+				tax_total_xml = f"""    <cac:TaxTotal>
+        <cbc:TaxAmount currencyID="{currency}">{tax_total:.2f}</cbc:TaxAmount>
+        <cac:TaxSubtotal>
+            <cbc:TaxableAmount currencyID="{currency}">{float(invoice.get("net_total", 0)):.2f}</cbc:TaxableAmount>
+            <cbc:TaxAmount currencyID="{currency}">{tax_total:.2f}</cbc:TaxAmount>
+            <cac:TaxCategory>
+                <cbc:TaxExemptionReasonCode>{self._xml_escape(exemption_code)}</cbc:TaxExemptionReasonCode>
+            </cac:TaxCategory>
+        </cac:TaxSubtotal>
+    </cac:TaxTotal>"""
+
+		withholding_xml = ""
+		if invoice_type == "TEVKIFAT":
+			base = float(invoice.get("withholding_tax_base") or invoice.get("net_total") or 0)
+			withholding_amount = float(invoice.get("withholding_tax_amount") or 0)
+			withholding_rate = float(invoice.get("withholding_tax_rate") or 0)
+			category = str(
+				invoice.get("tax_withholding_category") or invoice.get("withholding_category") or ""
+			).strip()
+			withholding_xml = f"""    <cac:WithholdingTaxTotal>
+        <cbc:TaxAmount currencyID="{currency}">{withholding_amount:.2f}</cbc:TaxAmount>
+        <cac:TaxSubtotal>
+            <cbc:TaxableAmount currencyID="{currency}">{base:.2f}</cbc:TaxableAmount>
+            <cbc:TaxAmount currencyID="{currency}">{withholding_amount:.2f}</cbc:TaxAmount>
+            <cac:TaxCategory>
+                <cbc:Percent>{withholding_rate:.2f}</cbc:Percent>
+                <cac:TaxScheme>
+                    <cbc:Name>{self._xml_escape(category)}</cbc:Name>
+                </cac:TaxScheme>
+            </cac:TaxCategory>
+        </cac:TaxSubtotal>
+    </cac:WithholdingTaxTotal>"""
+
 		# Parasal toplamlar
 		line_extension = float(invoice.get("net_total", 0))
 		tax_exclusive = line_extension
@@ -200,9 +245,8 @@ class GIBEInvoiceAdapter(EInvoice):
     <cbc:LineCountNumeric>{line_count}</cbc:LineCountNumeric>
     {self._build_supplier_party(supplier_vkn, invoice)}
     {self._build_customer_party(customer_vkn, invoice)}
-    <cac:TaxTotal>
-        <cbc:TaxAmount currencyID="{currency}">{tax_total:.2f}</cbc:TaxAmount>
-    </cac:TaxTotal>
+{tax_total_xml}
+{withholding_xml}
     <cac:LegalMonetaryTotal>
         <cbc:LineExtensionAmount currencyID="{currency}">{line_extension:.2f}</cbc:LineExtensionAmount>
         <cbc:TaxExclusiveAmount currencyID="{currency}">{tax_exclusive:.2f}</cbc:TaxExclusiveAmount>

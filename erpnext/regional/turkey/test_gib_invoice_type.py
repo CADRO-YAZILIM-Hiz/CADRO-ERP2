@@ -39,6 +39,56 @@ class TestGIBInvoiceType(unittest.TestCase):
 	def test_unknown_invoice_defaults_to_sales(self):
 		self.assertEqual(self.adapter._determine_invoice_type({}), "SATIS")
 
+	def test_tevkifat_xml_includes_withholding_tax_total(self):
+		invoice = {
+			"name": "SI-TEVKIFAT",
+			"posting_date": "2026-12-25",
+			"currency": "TRY",
+			"company": "CADRO",
+			"customer": "CUST",
+			"net_total": 1000,
+			"grand_total": 1180,
+			"total_taxes_and_charges": 180,
+			"is_tevkifat": 1,
+			"withholding_tax_base": 1000,
+			"withholding_tax_amount": 70,
+			"withholding_tax_rate": 7,
+			"tax_withholding_category": "5015",
+			"items": [],
+			"taxes": [],
+		}
+		with (
+			patch.object(self.adapter, "_get_company_tax_id", return_value="1234567890"),
+			patch.object(self.adapter, "_get_customer_tax_id", return_value="9876543210"),
+		):
+			xml = self.adapter._build_ubl_tr_invoice(invoice)
+		self.assertIn("<cac:WithholdingTaxTotal>", xml)
+		self.assertIn('<cbc:TaxableAmount currencyID="TRY">1000.00</cbc:TaxableAmount>', xml)
+		self.assertIn('<cbc:TaxAmount currencyID="TRY">70.00</cbc:TaxAmount>', xml)
+		self.assertIn("5015", xml)
+
+	def test_istisna_xml_includes_exemption_reason_code(self):
+		invoice = {
+			"name": "SI-ISTISNA",
+			"posting_date": "2026-12-25",
+			"currency": "TRY",
+			"company": "CADRO",
+			"customer": "CUST",
+			"net_total": 1000,
+			"grand_total": 1000,
+			"total_taxes_and_charges": 0,
+			"is_istisna": 1,
+			"tax_exemption_reason_code": "301",
+			"items": [],
+			"taxes": [],
+		}
+		with (
+			patch.object(self.adapter, "_get_company_tax_id", return_value="1234567890"),
+			patch.object(self.adapter, "_get_customer_tax_id", return_value="9876543210"),
+		):
+			xml = self.adapter._build_ubl_tr_invoice(invoice)
+		self.assertIn("<cbc:TaxExemptionReasonCode>301</cbc:TaxExemptionReasonCode>", xml)
+
 
 class TestGIBInvoiceDataForwarding(unittest.TestCase):
 	def test_special_fields_are_forwarded_to_adapter_payload(self):
@@ -46,6 +96,10 @@ class TestGIBInvoiceDataForwarding(unittest.TestCase):
 			"gib_invoice_type": "",
 			"is_export": 1,
 			"tax_withholding_category": "5015",
+			"withholding_tax_base": 100,
+			"withholding_tax_amount": 7,
+			"withholding_tax_rate": 7,
+			"tax_exemption_reason_code": "301",
 			"is_istisna": 1,
 			"ozel_matrah": 1,
 		}
@@ -76,5 +130,7 @@ class TestGIBInvoiceDataForwarding(unittest.TestCase):
 
 		self.assertEqual(data["is_export"], 1)
 		self.assertEqual(data["tax_withholding_category"], "5015")
+		self.assertEqual(data["withholding_tax_amount"], 7)
+		self.assertEqual(data["tax_exemption_reason_code"], "301")
 		self.assertEqual(data["is_istisna"], 1)
 		self.assertEqual(data["ozel_matrah"], 1)

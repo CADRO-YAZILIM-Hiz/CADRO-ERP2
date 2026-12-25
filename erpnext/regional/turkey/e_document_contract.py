@@ -250,6 +250,12 @@ def build_einvoice_invoice_data(si) -> dict:
 		"istisna",
 		"ozel_matrah",
 		"is_special_tax_base",
+		"withholding_tax_base",
+		"withholding_tax_amount",
+		"withholding_tax_rate",
+		"tax_exemption_reason_code",
+		"exemption_reason_code",
+		"istisna_reason_code",
 	):
 		if si.meta.has_field(field):
 			data[field] = si.get(field)
