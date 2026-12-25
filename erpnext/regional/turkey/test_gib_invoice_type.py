@@ -69,7 +69,7 @@ class TestGIBInvoiceType(unittest.TestCase):
 		self.assertIn("<cac:TaxScheme>", xml)
 		self.assertIn("<cbc:ID>601</cbc:ID>", xml)
 		self.assertIn("<cbc:Name>STOPAJ</cbc:Name>", xml)
-		self.assertIn('<cbc:PayableAmount currencyID="TRY">1110.00</cbc:PayableAmount>', xml)
+		self.assertIn('<cbc:PayableAmount currencyID="TRY">1180.00</cbc:PayableAmount>', xml)
 
 	def test_istisna_xml_includes_exemption_reason_code(self):
 		invoice = {

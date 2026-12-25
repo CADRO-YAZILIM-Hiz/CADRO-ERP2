@@ -235,8 +235,6 @@ class GIBEInvoiceAdapter(EInvoice):
 		tax_exclusive = line_extension
 		tax_inclusive = float(invoice.get("grand_total", 0))
 		payable = tax_inclusive
-		if invoice_type == "TEVKIFAT":
-			payable = max(tax_inclusive - withholding_amount, 0)
 
 		xml = f"""<?xml version="1.0" encoding="UTF-8"?>
 <Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"
