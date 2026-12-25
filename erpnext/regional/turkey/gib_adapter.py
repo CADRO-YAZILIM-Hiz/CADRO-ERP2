@@ -520,6 +520,7 @@ class GIBEInvoiceAdapter(EInvoice):
 			invoice.get("is_tevkifat")
 			or invoice.get("tevkifat")
 			or invoice.get("withholding_category")
+			or invoice.get("tax_withholding_category")
 			or invoice.get("withholding_tax_base")
 		):
 			return "TEVKIFAT"
