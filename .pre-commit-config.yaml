@@ -11,6 +11,8 @@ repos:
         files: "erpnext.*"
         exclude: ".*json$|.*txt$|.*csv|.*md"
       - id: check-yaml
+        # Syntax-only, so Docker Compose tags such as `!override` are accepted.
+        args: ['--unsafe']
       - id: no-commit-to-branch
         args: ['--branch', 'develop']
       - id: check-merge-conflict
@@ -18,6 +20,7 @@ repos:
       - id: check-json
       - id: check-toml
       - id: check-yaml
+        args: ['--unsafe']
       - id: debug-statements
 
   - repo: https://github.com/pre-commit/mirrors-prettier

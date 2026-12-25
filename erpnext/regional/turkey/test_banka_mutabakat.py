@@ -1334,6 +1334,65 @@ class TestMutabakatBankSide(IntegrationTestCase):
 		self.assertIsNone(rule.match({**transaction, "party_type": "Customer", "party": customer}))
 		self.assertEqual(rule.match(transaction)["name"], plain.name)
 
+	def test_transaction_hidden_by_user_permission_cannot_be_matched(self):
+		frappe.get_doc({"doctype": "Bank", "bank_name": "CADRO Izin Bankasi"}).insert(
+			ignore_if_duplicate=True
+		)
+		currency = frappe.db.get_value("Account", self.bank, "account_currency")
+		transactions = {}
+		for gl_account in (self.bank, self.other_bank):
+			bank_account = frappe.get_doc(
+				{
+					"doctype": "Bank Account",
+					"account_name": f"CADRO Izin {frappe.generate_hash(length=8)}",
+					"bank": "CADRO Izin Bankasi",
+					"account": gl_account,
+					"is_company_account": 1,
+					"company": self.company,
+				}
+			).insert(ignore_permissions=True)
+			transactions[gl_account] = (
+				bank_account.name,
+				frappe.get_doc(
+					{
+						"doctype": "Bank Transaction",
+						"date": "2027-01-15",
+						"deposit": 600,
+						"currency": currency,
+						"bank_account": bank_account.name,
+						"description": "EFT GELEN",
+					}
+				)
+				.insert(ignore_permissions=True)
+				.name,
+			)
+		user = f"cadro-bt-{frappe.generate_hash(length=8)}@example.com"
+		frappe.get_doc(
+			{
+				"doctype": "User",
+				"email": user,
+				"first_name": "CADRO BT",
+				"send_welcome_email": 0,
+				"roles": [{"role": "Accounts User"}],
+			}
+		).insert(ignore_permissions=True)
+		frappe.get_doc(
+			{
+				"doctype": "User Permission",
+				"user": user,
+				"allow": "Bank Account",
+				"for_value": transactions[self.other_bank][0],
+			}
+		).insert(ignore_permissions=True)
+		self.addCleanup(frappe.set_user, frappe.session.user)
+		frappe.set_user(user)
+		# The role reads Bank Transactions in general; only this document is outside the user's scope.
+		self.assertTrue(frappe.has_permission("Bank Transaction", "read"))
+		self.assertFalse(frappe.has_permission("Bank Transaction", "read", doc=transactions[self.bank][1]))
+		with self.assertRaises(frappe.PermissionError):
+			kural_module.apply_matching_rules(transactions[self.bank][1])
+		self.assertIn("match", kural_module.apply_matching_rules(transactions[self.other_bank][1]))
+
 	def test_partially_allocated_journal_matches_only_its_remaining_amount(self):
 		journal = self._journal([(self.bank, 1000)])
 		frappe.get_doc({"doctype": "Bank", "bank_name": "CADRO Test Bankasi"}).insert(

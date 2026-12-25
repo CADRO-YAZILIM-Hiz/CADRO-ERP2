@@ -1,0 +1,47 @@
+# Parallel CADRO test stack (does not touch the existing "cadro" stack).
+# Every fixed container name and published port of cadro/docker-compose.yml is overridden here;
+# a different Compose project name alone does not isolate explicit container names.
+# Usage (from repo root):
+#   $env:SITE_NAME = "cadro-tr.localhost"
+#   docker compose -p cadro-trtest --project-directory . --env-file cadro/.env `
+#     -f cadro/docker-compose.yml -f cadro/docker-compose.trtest.yml up -d --build
+services:
+  db:
+    container_name: cadro-trtest-db
+  redis-cache:
+    container_name: cadro-trtest-redis-cache
+  redis-queue:
+    container_name: cadro-trtest-redis-queue
+  redis-socketio:
+    container_name: cadro-trtest-redis-socketio
+  bench:
+    container_name: cadro-trtest-bench
+    image: cadro-bench:tr-test
+    ports: !override
+      - "8002:8000"
+  socketio:
+    container_name: cadro-trtest-socketio
+    image: cadro-bench:tr-test
+  worker:
+    container_name: cadro-trtest-worker
+    image: cadro-bench:tr-test
+  scheduler:
+    container_name: cadro-trtest-scheduler
+    image: cadro-bench:tr-test
+  backup:
+    container_name: cadro-trtest-backup
+    image: cadro-bench:tr-test
+    # Own backup directory and no off-host upload: the pilot's .last_verified_backup and upload
+    # destination must never see test backups.
+    environment:
+      CADRO_BACKUP_UPLOAD_COMMAND: ""
+    volumes: !override
+      - bench-data:/home/frappe/cadro-data
+      - ${CADRO_TRTEST_BACKUP_DIR:-./cadro/backups/trtest}:/backups
+  control-plane:
+    container_name: cadro-trtest-control-plane
+    image: cadro-bench:tr-test
+  nginx:
+    container_name: cadro-trtest-nginx
+    ports: !override
+      - "8003:8001"

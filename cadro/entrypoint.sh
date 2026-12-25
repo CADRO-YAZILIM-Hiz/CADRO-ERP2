@@ -227,6 +227,16 @@ strip_watch() {
     fi
 }
 
+# Realtime authenticates every socket by calling the web process.
+set_realtime_backend() {
+    local host="http://127.0.0.1"
+    if [ "${ROLE}" = "web" ]; then
+        host="http://bench"
+    fi
+    bench set-config -g webserver_host "${host}"
+    bench set-config -g webserver_port 8000
+}
+
 # Only provision if no site exists yet
 if [ -f "${FRAPPE_BENCH_PATH}/sites/${SITE_NAME}/site_config.json" ]; then
     echo "Site ${SITE_NAME} already provisioned, skipping to bench start..."
@@ -234,6 +244,7 @@ if [ -f "${FRAPPE_BENCH_PATH}/sites/${SITE_NAME}/site_config.json" ]; then
     # Never inherit pilot/test flags from a restored site configuration.
     bench --site "${SITE_NAME}" set-config developer_mode 0
     bench --site "${SITE_NAME}" set-config allow_tests 0
+    set_realtime_backend
     apply_cadro_code update
     apply_cadro_locale
     strip_watch
@@ -329,6 +340,7 @@ bench set-config -g redis_cache "redis://redis-cache:6379"
 bench set-config -g redis_queue "redis://redis-queue:6379"
 bench set-config -g redis_socketio "redis://redis-socketio:6379"
 bench set-config -g socketio_port 9000
+set_realtime_backend
 bench set-config -g developer_mode 0
 bench --site "${SITE_NAME}" set-config developer_mode 0
 bench --site "${SITE_NAME}" set-config allow_tests 0
