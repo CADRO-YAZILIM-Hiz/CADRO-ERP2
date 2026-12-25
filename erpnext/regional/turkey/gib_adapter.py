@@ -200,6 +200,7 @@ class GIBEInvoiceAdapter(EInvoice):
                 <cac:TaxScheme>
                     <cbc:ID>0015</cbc:ID>
                     <cbc:Name>KDV</cbc:Name>
+                    <cbc:TaxTypeCode>0015</cbc:TaxTypeCode>
                 </cac:TaxScheme>
             </cac:TaxCategory>
         </cac:TaxSubtotal>
@@ -220,10 +221,10 @@ class GIBEInvoiceAdapter(EInvoice):
             <cbc:TaxAmount currencyID="{currency}">{withholding_amount:.2f}</cbc:TaxAmount>
             <cac:TaxCategory>
                 <cbc:Percent>{withholding_rate:.2f}</cbc:Percent>
-                <cbc:TaxTypeCode>{self._xml_escape(category)}</cbc:TaxTypeCode>
                 <cac:TaxScheme>
                     <cbc:ID>601</cbc:ID>
                     <cbc:Name>STOPAJ</cbc:Name>
+                    <cbc:TaxTypeCode>{self._xml_escape(category)}</cbc:TaxTypeCode>
                 </cac:TaxScheme>
             </cac:TaxCategory>
         </cac:TaxSubtotal>

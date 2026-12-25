@@ -66,6 +66,7 @@ class TestGIBInvoiceType(unittest.TestCase):
 		self.assertIn('<cbc:TaxableAmount currencyID="TRY">1000.00</cbc:TaxableAmount>', xml)
 		self.assertIn('<cbc:TaxAmount currencyID="TRY">70.00</cbc:TaxAmount>', xml)
 		self.assertIn("<cbc:TaxTypeCode>5015</cbc:TaxTypeCode>", xml)
+		self.assertIn("<cac:TaxScheme>", xml)
 		self.assertIn("<cbc:ID>601</cbc:ID>", xml)
 		self.assertIn("<cbc:Name>STOPAJ</cbc:Name>", xml)
 
@@ -92,6 +93,7 @@ class TestGIBInvoiceType(unittest.TestCase):
 		self.assertIn("<cbc:TaxExemptionReasonCode>301</cbc:TaxExemptionReasonCode>", xml)
 		self.assertIn("<cbc:ID>0015</cbc:ID>", xml)
 		self.assertIn("<cbc:Name>KDV</cbc:Name>", xml)
+		self.assertIn("<cbc:TaxTypeCode>0015</cbc:TaxTypeCode>", xml)
 
 
 class TestGIBInvoiceDataForwarding(unittest.TestCase):
