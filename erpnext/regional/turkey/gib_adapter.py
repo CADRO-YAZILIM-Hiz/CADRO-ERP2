@@ -188,6 +188,10 @@ class GIBEInvoiceAdapter(EInvoice):
 				or invoice.get("istisna_reason_code")
 				or ""
 			).strip()
+			if not exemption_code:
+				raise frappe.ValidationError(
+					frappe._("İSTISNA faturasında exemption reason code gereklidir.")
+				)
 			if exemption_code:
 				tax_total_xml = f"""    <cac:TaxTotal>
         <cbc:TaxAmount currencyID="{currency}">{tax_total:.2f}</cbc:TaxAmount>
@@ -289,6 +293,7 @@ class GIBEInvoiceAdapter(EInvoice):
     </cac:AccountingCustomerParty>"""
 
 	def _build_invoice_lines(self, invoice: dict) -> str:
+		currency = str(invoice.get("currency", "TRY"))
 		items = invoice.get("items", [])
 		lines = []
 		for idx, item in enumerate(items, 1):
@@ -300,12 +305,12 @@ class GIBEInvoiceAdapter(EInvoice):
 				f"""<cac:InvoiceLine>
         <cbc:ID>{idx}</cbc:ID>
         <cbc:InvoicedQuantity unitCode="NIU">{qty:.2f}</cbc:InvoicedQuantity>
-        <cbc:LineExtensionAmount currencyID="TRY">{amount:.2f}</cbc:LineExtensionAmount>
+        <cbc:LineExtensionAmount currencyID="{currency}">{amount:.2f}</cbc:LineExtensionAmount>
         <cac:Item>
             <cbc:Name>{self._xml_escape(item_name)}</cbc:Name>
         </cac:Item>
         <cac:Price>
-            <cbc:PriceAmount currencyID="TRY">{rate:.2f}</cbc:PriceAmount>
+            <cbc:PriceAmount currencyID="{currency}">{rate:.2f}</cbc:PriceAmount>
         </cac:Price>
     </cac:InvoiceLine>"""
 			)

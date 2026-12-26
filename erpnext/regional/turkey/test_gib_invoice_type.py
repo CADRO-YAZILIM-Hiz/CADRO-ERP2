@@ -96,6 +96,32 @@ class TestGIBInvoiceType(unittest.TestCase):
 		self.assertIn("<cbc:Name>KDV</cbc:Name>", xml)
 		self.assertIn("<cbc:TaxTypeCode>0015</cbc:TaxTypeCode>", xml)
 
+	def test_istisna_requires_exemption_reason_code(self):
+		invoice = {
+			"name": "SI-ISTISNA-MISSING-CODE",
+			"currency": "TRY",
+			"company": "CADRO",
+			"customer": "CUST",
+			"net_total": 1000,
+			"grand_total": 1000,
+			"total_taxes_and_charges": 0,
+			"is_istisna": 1,
+			"items": [],
+			"taxes": [],
+		}
+		with self.assertRaises(frappe.ValidationError):
+			self.adapter._build_ubl_tr_invoice(invoice)
+
+	def test_invoice_lines_use_the_invoice_currency(self):
+		xml = self.adapter._build_invoice_lines(
+			{
+				"currency": "USD",
+				"items": [{"item_name": "Service", "qty": 1, "rate": 10, "amount": 10}],
+			}
+		)
+		self.assertIn('currencyID="USD"', xml)
+		self.assertNotIn('currencyID="TRY"', xml)
+
 	def test_gross_vat_prefers_zero_adjusted_tax_amount(self):
 		invoice = {
 			"total_taxes_and_charges": 180,
