@@ -173,6 +173,7 @@ class GIBEInvoiceAdapter(EInvoice):
 		items = invoice.get("items", [])
 		line_count = len(items)
 		lines_xml = self._build_invoice_lines(invoice)
+		allowance_xml = self._build_allowance_charge(invoice, currency)
 
 		# KDV toplamı: tevkifat/stopaj satırları brüt KDV toplamına dahil edilmez.
 		tax_total = self._gross_vat_amount(invoice)
@@ -263,6 +264,7 @@ class GIBEInvoiceAdapter(EInvoice):
     <cbc:LineCountNumeric>{line_count}</cbc:LineCountNumeric>
     {self._build_supplier_party(supplier_vkn, invoice)}
     {self._build_customer_party(customer_vkn, invoice)}
+{allowance_xml}
 {tax_total_xml}
 {withholding_xml}
     <cac:LegalMonetaryTotal>
@@ -326,6 +328,17 @@ class GIBEInvoiceAdapter(EInvoice):
     </cac:InvoiceLine>"""
 			)
 		return "\n    ".join(lines)
+
+	def _build_allowance_charge(self, invoice: dict, currency: str) -> str:
+		amount = float(invoice.get("discount_amount") or 0)
+		if amount <= 0:
+			return ""
+		base_amount = float(invoice.get("net_total", 0)) + amount
+		return f"""    <cac:AllowanceCharge>
+        <cbc:ChargeIndicator>false</cbc:ChargeIndicator>
+        <cbc:BaseAmount currencyID="{currency}">{base_amount:.2f}</cbc:BaseAmount>
+        <cbc:Amount currencyID="{currency}">{amount:.2f}</cbc:Amount>
+    </cac:AllowanceCharge>"""
 
 	# ---------- SBDH Zarf ----------
 

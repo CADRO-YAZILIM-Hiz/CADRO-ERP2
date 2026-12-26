@@ -209,6 +209,23 @@ class TestGIBInvoiceType(unittest.TestCase):
 		self.assertIn('currencyID="USD"', xml)
 		self.assertNotIn('currencyID="TRY"', xml)
 
+	def test_invoice_discount_is_forwarded_and_serialized_as_allowance(self):
+		invoice = {
+			"currency": "USD",
+			"net_total": 90,
+			"discount_amount": 10,
+			"items": [],
+		}
+		self.assertIn("<cac:AllowanceCharge>", self.adapter._build_allowance_charge(invoice, "USD"))
+		self.assertIn(
+			"<cbc:ChargeIndicator>false</cbc:ChargeIndicator>",
+			self.adapter._build_allowance_charge(invoice, "USD"),
+		)
+		self.assertIn(
+			'<cbc:Amount currencyID="USD">10.00</cbc:Amount>',
+			self.adapter._build_allowance_charge(invoice, "USD"),
+		)
+
 	def test_gross_vat_prefers_zero_adjusted_tax_amount(self):
 		invoice = {
 			"total_taxes_and_charges": 180,
