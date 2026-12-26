@@ -232,11 +232,17 @@ class GIBEInvoiceAdapter(EInvoice):
 		# Parasal toplamlar
 		line_extension = float(invoice.get("net_total", 0))
 		tax_exclusive = line_extension
-		tax_inclusive = float(invoice.get("grand_total", 0))
-		payable = tax_inclusive
+		payable = float(invoice.get("grand_total", 0))
+		tax_inclusive = payable
 		if invoice_type == "TEVKIFAT":
 			withholding_amount = float(invoice.get("withholding_tax_amount") or 0)
-			tax_inclusive += withholding_amount
+			gross_from_components = line_extension + tax_total
+			if abs(payable - gross_from_components + withholding_amount) <= 0.01:
+				tax_inclusive = payable + withholding_amount
+			elif abs(payable - gross_from_components) > 0.01:
+				raise frappe.ValidationError(
+					frappe._("TEVKIFAT faturasında brüt ve ödenecek toplamlar tutarsız.")
+				)
 
 		xml = f"""<?xml version="1.0" encoding="UTF-8"?>
 <Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"

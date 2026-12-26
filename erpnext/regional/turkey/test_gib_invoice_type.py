@@ -69,8 +69,34 @@ class TestGIBInvoiceType(unittest.TestCase):
 		self.assertIn("<cac:TaxScheme>", xml)
 		self.assertIn("<cbc:ID>601</cbc:ID>", xml)
 		self.assertIn("<cbc:Name>STOPAJ</cbc:Name>", xml)
-		self.assertIn('<cbc:TaxInclusiveAmount currencyID="TRY">1250.00</cbc:TaxInclusiveAmount>', xml)
+		self.assertIn('<cbc:TaxInclusiveAmount currencyID="TRY">1180.00</cbc:TaxInclusiveAmount>', xml)
 		self.assertIn('<cbc:PayableAmount currencyID="TRY">1180.00</cbc:PayableAmount>', xml)
+
+	def test_tevkifat_adds_withholding_only_when_grand_total_is_net(self):
+		invoice = {
+			"name": "SI-TEVKIFAT-NET",
+			"posting_date": "2026-12-25",
+			"currency": "TRY",
+			"company": "CADRO",
+			"customer": "CUST",
+			"net_total": 1000,
+			"grand_total": 1110,
+			"total_taxes_and_charges": 180,
+			"is_tevkifat": 1,
+			"withholding_tax_base": 1000,
+			"withholding_tax_amount": 70,
+			"withholding_tax_rate": 7,
+			"tax_withholding_category": "5015",
+			"items": [],
+			"taxes": [{"tax_amount": 180, "account_head": "KDV - C"}],
+		}
+		with (
+			patch.object(self.adapter, "_get_company_tax_id", return_value="1234567890"),
+			patch.object(self.adapter, "_get_customer_tax_id", return_value="9876543210"),
+		):
+			xml = self.adapter._build_ubl_tr_invoice(invoice)
+		self.assertIn('<cbc:TaxInclusiveAmount currencyID="TRY">1180.00</cbc:TaxInclusiveAmount>', xml)
+		self.assertIn('<cbc:PayableAmount currencyID="TRY">1110.00</cbc:PayableAmount>', xml)
 
 	def test_istisna_xml_includes_exemption_reason_code(self):
 		invoice = {
