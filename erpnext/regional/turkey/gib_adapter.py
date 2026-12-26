@@ -182,6 +182,8 @@ class GIBEInvoiceAdapter(EInvoice):
     </cac:TaxTotal>"""
 
 		if invoice_type == "ISTISNA":
+			if abs(tax_total) > 0.01:
+				raise frappe.ValidationError(frappe._("İSTISNA faturasında KDV toplamı sıfır olmalıdır."))
 			exemption_code = str(
 				invoice.get("tax_exemption_reason_code")
 				or invoice.get("exemption_reason_code")

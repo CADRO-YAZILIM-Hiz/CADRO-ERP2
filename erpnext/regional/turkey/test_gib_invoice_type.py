@@ -139,6 +139,23 @@ class TestGIBInvoiceType(unittest.TestCase):
 		with self.assertRaises(frappe.ValidationError):
 			self.adapter._build_ubl_tr_invoice(invoice)
 
+	def test_istisna_rejects_nonzero_vat_total(self):
+		invoice = {
+			"name": "SI-ISTISNA-NONZERO-VAT",
+			"currency": "TRY",
+			"company": "CADRO",
+			"customer": "CUST",
+			"net_total": 1000,
+			"grand_total": 1180,
+			"total_taxes_and_charges": 180,
+			"is_istisna": 1,
+			"tax_exemption_reason_code": "301",
+			"items": [],
+			"taxes": [{"tax_amount": 180, "account_head": "KDV - C"}],
+		}
+		with self.assertRaises(frappe.ValidationError):
+			self.adapter._build_ubl_tr_invoice(invoice)
+
 	def test_invoice_lines_use_the_invoice_currency(self):
 		xml = self.adapter._build_invoice_lines(
 			{
