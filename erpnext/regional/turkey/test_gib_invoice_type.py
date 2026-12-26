@@ -124,6 +124,39 @@ class TestGIBInvoiceType(unittest.TestCase):
 			xml = self.adapter._build_ubl_tr_invoice(invoice)
 		self.assertIn('<cbc:TaxAmount currencyID="TRY">180.00</cbc:TaxAmount>', xml)
 
+	def test_tevkifat_xml_uses_discount_adjusted_vat_amount(self):
+		invoice = {
+			"name": "SI-TEVKIFAT-DISCOUNT",
+			"posting_date": "2026-12-25",
+			"currency": "TRY",
+			"company": "CADRO",
+			"customer": "CUST",
+			"net_total": 900,
+			"grand_total": 1062,
+			"total_taxes_and_charges": 162,
+			"is_tevkifat": 1,
+			"withholding_tax_base": 900,
+			"withholding_tax_amount": 63,
+			"withholding_tax_rate": 7,
+			"tax_withholding_category": "5015",
+			"items": [],
+			"taxes": [
+				{
+					"tax_amount": 180,
+					"tax_amount_after_discount_amount": 162,
+					"base_tax_amount_after_discount_amount": 162,
+					"account_head": "KDV - C",
+				},
+				{"tax_amount": 63, "account_head": "Tevkifat Payable - C"},
+			],
+		}
+		with (
+			patch.object(self.adapter, "_get_company_tax_id", return_value="1234567890"),
+			patch.object(self.adapter, "_get_customer_tax_id", return_value="9876543210"),
+		):
+			xml = self.adapter._build_ubl_tr_invoice(invoice)
+		self.assertIn('<cbc:TaxAmount currencyID="TRY">162.00</cbc:TaxAmount>', xml)
+
 	def test_withholding_category_resolves_named_code(self):
 		code = self.adapter._normalize_withholding_category("5015 Tevkifat")
 		self.assertEqual(code, "5015")
