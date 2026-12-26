@@ -41,8 +41,8 @@ from erpnext.regional.turkey.e_document_contract import (
 	DocumentStatus,
 	DocumentType,
 	EDespatch,
-	ELedger,
 	EInvoice,
+	ELedger,
 )
 
 logger = logging.getLogger(__name__)
@@ -61,13 +61,18 @@ GIB_PROD_BASE = "https://efatura.efatura.gov.tr/EFatura/WS/"
 
 def _base_url() -> str:
 	"""GİB ayarlarına göre test veya üretim URL'si döndür."""
-	gib_settings = frappe.get_single("GIB EBelge Settings") if frappe.db.exists("DocType", "GIB EBelge Settings") else None
+	gib_settings = (
+		frappe.get_single("GIB EBelge Settings")
+		if frappe.db.exists("DocType", "GIB EBelge Settings")
+		else None
+	)
 	if gib_settings and not gib_settings.production_mode:
 		return GIB_TEST_BASE
 	return GIB_PROD_BASE
 
 
 # ==================== E-FATURA ADAPTÖRÜ ====================
+
 
 class GIBEInvoiceAdapter(EInvoice):
 	"""GİB Özel Entegrasyon e-Fatura adaptörü.
@@ -84,10 +89,10 @@ class GIBEInvoiceAdapter(EInvoice):
 		"""Sales Invoice'i UBL-TR 1.0 formatına dönüştürüp GİB'e gönder.
 
 		Args:
-			invoice_doc: ERPNext Sales Invoice dict verisi (fields + items + taxes).
+		        invoice_doc: ERPNext Sales Invoice dict verisi (fields + items + taxes).
 
 		Returns:
-			GİB'den dönen correlation ID (Zarf UUID).
+		        GİB'den dönen correlation ID (Zarf UUID).
 		"""
 		# 1. UBL-TR 1.0 XML üret
 		ubl_xml = self._build_ubl_tr_invoice(invoice_doc)
@@ -169,14 +174,77 @@ class GIBEInvoiceAdapter(EInvoice):
 		line_count = len(items)
 		lines_xml = self._build_invoice_lines(invoice)
 
-		# KDV toplamı
-		tax_total = float(invoice.get("total_taxes_and_charges", 0))
+		# KDV toplamı: tevkifat/stopaj satırları brüt KDV toplamına dahil edilmez.
+		tax_total = self._gross_vat_amount(invoice)
+
+		tax_total_xml = f"""    <cac:TaxTotal>
+        <cbc:TaxAmount currencyID="{currency}">{tax_total:.2f}</cbc:TaxAmount>
+    </cac:TaxTotal>"""
+
+		if invoice_type == "ISTISNA":
+			if abs(tax_total) > 0.01:
+				raise frappe.ValidationError(frappe._("İSTISNA faturasında KDV toplamı sıfır olmalıdır."))
+			exemption_code = str(
+				invoice.get("tax_exemption_reason_code")
+				or invoice.get("exemption_reason_code")
+				or invoice.get("istisna_reason_code")
+				or ""
+			).strip()
+			if not exemption_code:
+				raise frappe.ValidationError(
+					frappe._("İSTISNA faturasında exemption reason code gereklidir.")
+				)
+			if exemption_code:
+				tax_total_xml = f"""    <cac:TaxTotal>
+        <cbc:TaxAmount currencyID="{currency}">{tax_total:.2f}</cbc:TaxAmount>
+        <cac:TaxSubtotal>
+            <cbc:TaxableAmount currencyID="{currency}">{float(invoice.get("net_total", 0)):.2f}</cbc:TaxableAmount>
+            <cbc:TaxAmount currencyID="{currency}">{tax_total:.2f}</cbc:TaxAmount>
+            <cac:TaxCategory>
+                <cbc:Percent>0.00</cbc:Percent>
+                <cbc:TaxExemptionReasonCode>{self._xml_escape(exemption_code)}</cbc:TaxExemptionReasonCode>
+                <cac:TaxScheme>
+                    <cbc:ID>0015</cbc:ID>
+                    <cbc:Name>KDV</cbc:Name>
+                    <cbc:TaxTypeCode>0015</cbc:TaxTypeCode>
+                </cac:TaxScheme>
+            </cac:TaxCategory>
+        </cac:TaxSubtotal>
+    </cac:TaxTotal>"""
+
+		withholding_xml = ""
+		if invoice_type == "TEVKIFAT":
+			base, withholding_amount, withholding_rate, category = self._withholding_details(invoice)
+			withholding_xml = f"""    <cac:WithholdingTaxTotal>
+        <cbc:TaxAmount currencyID="{currency}">{withholding_amount:.2f}</cbc:TaxAmount>
+        <cac:TaxSubtotal>
+            <cbc:TaxableAmount currencyID="{currency}">{base:.2f}</cbc:TaxableAmount>
+            <cbc:TaxAmount currencyID="{currency}">{withholding_amount:.2f}</cbc:TaxAmount>
+            <cac:TaxCategory>
+                <cbc:Percent>{withholding_rate:.2f}</cbc:Percent>
+                <cac:TaxScheme>
+                    <cbc:ID>601</cbc:ID>
+                    <cbc:Name>STOPAJ</cbc:Name>
+                    <cbc:TaxTypeCode>{self._xml_escape(category)}</cbc:TaxTypeCode>
+                </cac:TaxScheme>
+            </cac:TaxCategory>
+        </cac:TaxSubtotal>
+    </cac:WithholdingTaxTotal>"""
 
 		# Parasal toplamlar
 		line_extension = float(invoice.get("net_total", 0))
 		tax_exclusive = line_extension
-		tax_inclusive = float(invoice.get("grand_total", 0))
-		payable = tax_inclusive
+		payable = float(invoice.get("grand_total", 0))
+		tax_inclusive = payable
+		if invoice_type == "TEVKIFAT":
+			withholding_amount = float(invoice.get("withholding_tax_amount") or 0)
+			gross_from_components = line_extension + tax_total
+			if abs(payable - gross_from_components + withholding_amount) <= 0.01:
+				tax_inclusive = payable + withholding_amount
+			elif abs(payable - gross_from_components) > 0.01:
+				raise frappe.ValidationError(
+					frappe._("TEVKIFAT faturasında brüt ve ödenecek toplamlar tutarsız.")
+				)
 
 		xml = f"""<?xml version="1.0" encoding="UTF-8"?>
 <Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"
@@ -195,9 +263,8 @@ class GIBEInvoiceAdapter(EInvoice):
     <cbc:LineCountNumeric>{line_count}</cbc:LineCountNumeric>
     {self._build_supplier_party(supplier_vkn, invoice)}
     {self._build_customer_party(customer_vkn, invoice)}
-    <cac:TaxTotal>
-        <cbc:TaxAmount currencyID="{currency}">{tax_total:.2f}</cbc:TaxAmount>
-    </cac:TaxTotal>
+{tax_total_xml}
+{withholding_xml}
     <cac:LegalMonetaryTotal>
         <cbc:LineExtensionAmount currencyID="{currency}">{line_extension:.2f}</cbc:LineExtensionAmount>
         <cbc:TaxExclusiveAmount currencyID="{currency}">{tax_exclusive:.2f}</cbc:TaxExclusiveAmount>
@@ -237,6 +304,7 @@ class GIBEInvoiceAdapter(EInvoice):
     </cac:AccountingCustomerParty>"""
 
 	def _build_invoice_lines(self, invoice: dict) -> str:
+		currency = str(invoice.get("currency", "TRY"))
 		items = invoice.get("items", [])
 		lines = []
 		for idx, item in enumerate(items, 1):
@@ -244,17 +312,19 @@ class GIBEInvoiceAdapter(EInvoice):
 			qty = float(item.get("qty", 1))
 			rate = float(item.get("rate", 0))
 			amount = float(item.get("amount", 0))
-			lines.append(f"""<cac:InvoiceLine>
+			lines.append(
+				f"""<cac:InvoiceLine>
         <cbc:ID>{idx}</cbc:ID>
         <cbc:InvoicedQuantity unitCode="NIU">{qty:.2f}</cbc:InvoicedQuantity>
-        <cbc:LineExtensionAmount currencyID="TRY">{amount:.2f}</cbc:LineExtensionAmount>
+        <cbc:LineExtensionAmount currencyID="{currency}">{amount:.2f}</cbc:LineExtensionAmount>
         <cac:Item>
             <cbc:Name>{self._xml_escape(item_name)}</cbc:Name>
         </cac:Item>
         <cac:Price>
-            <cbc:PriceAmount currencyID="TRY">{rate:.2f}</cbc:PriceAmount>
+            <cbc:PriceAmount currencyID="{currency}">{rate:.2f}</cbc:PriceAmount>
         </cac:Price>
-    </cac:InvoiceLine>""")
+    </cac:InvoiceLine>"""
+			)
 		return "\n    ".join(lines)
 
 	# ---------- SBDH Zarf ----------
@@ -342,7 +412,7 @@ class GIBEInvoiceAdapter(EInvoice):
 		ApplicationResponse XML döner. cbc:ResponseCode kontrol edilir.
 
 		Returns:
-			correlation UUID (zarf InstanceIdentifier)
+		        correlation UUID (zarf InstanceIdentifier)
 		"""
 		correlation_id = invoice.get("uuid", self._generate_uuid())
 
@@ -351,9 +421,7 @@ class GIBEInvoiceAdapter(EInvoice):
 			self._validate_gib_response(response, correlation_id)
 		except Exception as e:
 			logger.error(f"[GIB] POST failed for {correlation_id}: {e}")
-			raise frappe.ValidationError(
-				frappe._("GİB gönderim hatası: {0}").format(str(e))
-			) from e
+			raise frappe.ValidationError(frappe._("GİB gönderim hatası: {0}").format(str(e))) from e
 
 		return correlation_id
 
@@ -364,7 +432,7 @@ class GIBEInvoiceAdapter(EInvoice):
 		dönen ApplicationResponse'tan durum ve açıklama çıkarılır.
 
 		Returns:
-			{"status": "accepted|rejected|processing", "message": "...", "response_code": "..."}
+		        {"status": "accepted|rejected|processing", "message": "...", "response_code": "..."}
 		"""
 		status_xml = f"""<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/">
     <soapenv:Header/>
@@ -385,8 +453,8 @@ class GIBEInvoiceAdapter(EInvoice):
 	def _http_post(self, url: str, xml_body: str, correlation_id: str) -> str:
 		"""HTTP POST with retry logic."""
 		import time
+		from urllib.error import HTTPError, URLError
 		from urllib.request import Request, urlopen
-		from urllib.error import URLError, HTTPError
 
 		data = xml_body.encode("utf-8")
 		last_error = None
@@ -414,27 +482,18 @@ class GIBEInvoiceAdapter(EInvoice):
 			except HTTPError as e:
 				last_error = e
 				error_body = e.read().decode("utf-8", errors="replace")[:500]
-				logger.warning(
-					f"[GIB] HTTP {e.code} attempt {attempt}/{GIB_MAX_RETRIES}: "
-					f"{error_body}"
-				)
+				logger.warning(f"[GIB] HTTP {e.code} attempt {attempt}/{GIB_MAX_RETRIES}: " f"{error_body}")
 			except URLError as e:
 				last_error = e
-				logger.warning(
-					f"[GIB] Connection error attempt {attempt}/{GIB_MAX_RETRIES}: {e}"
-				)
+				logger.warning(f"[GIB] Connection error attempt {attempt}/{GIB_MAX_RETRIES}: {e}")
 			except Exception as e:
 				last_error = e
-				logger.warning(
-					f"[GIB] Unexpected error attempt {attempt}/{GIB_MAX_RETRIES}: {e}"
-				)
+				logger.warning(f"[GIB] Unexpected error attempt {attempt}/{GIB_MAX_RETRIES}: {e}")
 
 			if attempt < GIB_MAX_RETRIES:
 				time.sleep(GIB_RETRY_DELAY * attempt)
 
-		raise ConnectionError(
-			f"GİB bağlantı hatası ({GIB_MAX_RETRIES} deneme): {last_error}"
-		)
+		raise ConnectionError(f"GİB bağlantı hatası ({GIB_MAX_RETRIES} deneme): {last_error}")
 
 	def _validate_gib_response(self, response_xml: str, correlation_id: str) -> None:
 		"""GİB ApplicationResponse'tan ResponseCode kontrolü.
@@ -443,9 +502,8 @@ class GIBEInvoiceAdapter(EInvoice):
 		ya da <cbc:ResponseCode>Accepted</cbc:ResponseCode>
 		"""
 		import re
-		code_match = re.search(
-			r"<cbc:ResponseCode>([^<]+)</cbc:ResponseCode>", response_xml
-		)
+
+		code_match = re.search(r"<cbc:ResponseCode>([^<]+)</cbc:ResponseCode>", response_xml)
 		if not code_match:
 			logger.warning(f"[GIB] No ResponseCode in response for {correlation_id}")
 			return  # Bazı GİB yanıtlarında ResponseCode olmayabilir
@@ -454,17 +512,14 @@ class GIBEInvoiceAdapter(EInvoice):
 		accepted_codes = {"KabulEdildi", "Accepted", "00"}
 
 		if code not in accepted_codes:
-			desc_match = re.search(
-				r"<cbc:Description>([^<]*)</cbc:Description>", response_xml
-			)
+			desc_match = re.search(r"<cbc:Description>([^<]*)</cbc:Description>", response_xml)
 			desc = desc_match.group(1) if desc_match else code
-			raise frappe.ValidationError(
-				frappe._("GİB yanıt hatası [{0}]: {1}").format(code, desc)
-			)
+			raise frappe.ValidationError(frappe._("GİB yanıt hatası [{0}]: {1}").format(code, desc))
 
 	def _parse_status_response(self, response_xml: str) -> dict:
 		"""GİB StatusService yanıtından durum bilgisini çıkar."""
 		import re
+
 		status_map = {
 			"ElKonuldu": "accepted",
 			"Accepted": "accepted",
@@ -479,12 +534,8 @@ class GIBEInvoiceAdapter(EInvoice):
 			"Cancelled": "cancelled",
 		}
 
-		status_match = re.search(
-			r"<cbc:ResponseCode>([^<]+)</cbc:ResponseCode>", response_xml
-		)
-		desc_match = re.search(
-			r"<cbc:Description>([^<]*)</cbc:Description>", response_xml
-		)
+		status_match = re.search(r"<cbc:ResponseCode>([^<]+)</cbc:ResponseCode>", response_xml)
+		desc_match = re.search(r"<cbc:Description>([^<]*)</cbc:Description>", response_xml)
 
 		raw_status = status_match.group(1).strip() if status_match else "failed"
 		status = status_map.get(raw_status, raw_status.lower())
@@ -508,13 +559,97 @@ class GIBEInvoiceAdapter(EInvoice):
 
 	# ---------- Yardımcı Metodlar ----------
 
+	def _normalize_withholding_category(self, category: str) -> str:
+		import re
+
+		code = str(category or "").strip()
+		match = re.search(r"(?<!\d)(\d{3,4})(?!\d)", code)
+		if re.fullmatch(r"\d{3,4}", code):
+			return code
+		if match:
+			return match.group(1)
+		raise frappe.ValidationError(frappe._("TEVKIFAT kategori kodu sayısal GİB kodu olmalıdır."))
+
+	def _withholding_details(self, invoice: dict) -> tuple[float, float, float, str]:
+		base = float(invoice.get("withholding_tax_base") or invoice.get("net_total") or 0)
+		amount = float(invoice.get("withholding_tax_amount") or 0)
+		rate = float(invoice.get("withholding_tax_rate") or 0)
+		category = str(
+			invoice.get("tax_withholding_category") or invoice.get("withholding_category") or ""
+		).strip()
+		if amount <= 0 or rate <= 0:
+			raise frappe.ValidationError(
+				frappe._("TEVKIFAT faturasında tevkifat tutarı ve oranı gereklidir.")
+			)
+		category = self._normalize_withholding_category(category)
+		return base, amount, rate, category
+
+	def _is_withholding_tax_row(self, tax: dict) -> bool:
+		if tax.get("is_tax_withholding_account"):
+			return True
+		text = " ".join(
+			str(tax.get(field) or "")
+			for field in ("account_head", "tax_type", "charge_type", "description", "category")
+		).lower()
+		return any(marker in text for marker in ("tevkifat", "stopaj", "withholding"))
+
+	def _is_vat_tax_row(self, tax: dict) -> bool:
+		if self._is_withholding_tax_row(tax):
+			return False
+		if float(tax.get("tax_rate") or 0) != 0:
+			return True
+		text = " ".join(
+			str(tax.get(field) or "") for field in ("account_head", "tax_type", "description", "category")
+		).lower()
+		return "kdv" in text or "vat" in text
+
+	def _gross_vat_amount(self, invoice: dict) -> float:
+		taxes = invoice.get("taxes") or []
+		has_tax_entries = bool(taxes)
+		gross = 0.0
+		for tax in taxes:
+			if not self._is_vat_tax_row(tax):
+				continue
+			adjusted = tax.get("tax_amount_after_discount_amount")
+			if adjusted is None:
+				adjusted = tax.get("tax_amount")
+			gross += float(adjusted or 0)
+		if has_tax_entries:
+			return gross
+		return float(invoice.get("total_taxes_and_charges") or 0)
+
 	def _determine_invoice_type(self, invoice: dict) -> str:
-		"""Fatura tipi belirle: SATIS, IADE, TEVKIFAT, ISTISNA, IHRACAT."""
-		# TODO: Invoice'deki vergi şablonuna göre belirle
+		"""Fatura tipi belirleme: SATIS, IADE, TEVKIFAT, ISTISNA, IHRACAT, OZELMATRAH."""
 		if invoice.get("is_return"):
 			return "IADE"
 		if invoice.get("is_export"):
 			return "IHRACAT"
+
+		explicit = (
+			str(
+				invoice.get("gib_invoice_type")
+				or invoice.get("invoice_type_code")
+				or invoice.get("invoice_type")
+				or ""
+			)
+			.strip()
+			.upper()
+		)
+		if explicit in {"SATIS", "IADE", "TEVKIFAT", "ISTISNA", "IHRACAT", "OZELMATRAH"}:
+			return explicit
+
+		if (
+			invoice.get("is_tevkifat")
+			or invoice.get("tevkifat")
+			or invoice.get("withholding_category")
+			or invoice.get("tax_withholding_category")
+			or invoice.get("withholding_tax_base")
+		):
+			return "TEVKIFAT"
+		if invoice.get("is_istisna") or invoice.get("istisna"):
+			return "ISTISNA"
+		if invoice.get("ozel_matrah") or invoice.get("is_special_tax_base"):
+			return "OZELMATRAH"
 		return "SATIS"
 
 	def _get_company_tax_id(self, invoice: dict) -> str:
@@ -553,14 +688,18 @@ class GIBEInvoiceAdapter(EInvoice):
 
 	def _generate_uuid(self) -> str:
 		import uuid
+
 		return str(uuid.uuid4())
 
 	@staticmethod
 	def _xml_escape(text: str) -> str:
-		return str(text).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+		return (
+			str(text).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+		)
 
 
 # ==================== E-ARŞİV ADAPTÖRÜ ====================
+
 
 class GIBEArsivAdapter(EInvoice):
 	"""GİB e-Arşiv adaptörü.
@@ -581,7 +720,7 @@ class GIBEArsivAdapter(EInvoice):
 		correlation_id = self._generate_uuid()
 
 		# e-Arşiv XML'i oluştur (e-Fatura UBL-TR benzeri, ek alanlarla)
-		ubl_xml = self._build_earsiv_invoice(invoice_doc, correlation_id)
+		self._build_earsiv_invoice(invoice_doc, correlation_id)
 
 		logger.info(f"[GIB-EArsiv] Created e-archive invoice {correlation_id}")
 		return correlation_id
@@ -594,16 +733,19 @@ class GIBEArsivAdapter(EInvoice):
 
 	def _generate_uuid(self) -> str:
 		import uuid
+
 		return str(uuid.uuid4())
 
 
 # ==================== E-İRSALİYE ADAPTÖRÜ ====================
+
 
 class GIBEIrsaliyeAdapter(EDespatch):
 	"""GİB e-İrsaliye adaptörü."""
 
 	def send(self, despatch_doc: dict[str, Any]) -> str:
 		import uuid
+
 		correlation_id = str(uuid.uuid4())
 		logger.info(f"[GIB-EIrsaliye] Created e-despatch {correlation_id}")
 		return correlation_id
@@ -614,11 +756,13 @@ class GIBEIrsaliyeAdapter(EDespatch):
 
 # ==================== E-DEFTER ADAPTÖRÜ ====================
 
+
 class GIBEDefterAdapter(ELedger):
 	"""GİB e-Defter adaptörü."""
 
 	def submit(self, period: str, data: bytes) -> str:
 		import uuid
+
 		correlation_id = str(uuid.uuid4())
 		logger.info(f"[GIB-EDefter] Submitted e-ledger for {period}, id={correlation_id}")
 		return correlation_id
