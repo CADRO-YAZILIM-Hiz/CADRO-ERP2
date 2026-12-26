@@ -347,7 +347,7 @@ class TestGIBInvoiceDataForwarding(unittest.TestCase):
 			total_taxes_and_charges=18,
 			is_return=0,
 			items=[],
-			taxes=[SimpleNamespace(tax_amount=7, tax_rate=7, tax_amount_after_discount_amount=7)],
+			taxes=[SimpleNamespace(tax_amount=7, tax_rate=7, tax_amount_after_discount_amount=7, is_vat=1)],
 			meta=Meta(),
 			get=lambda field: field_values.get(field),
 		)
@@ -357,6 +357,7 @@ class TestGIBInvoiceDataForwarding(unittest.TestCase):
 		self.assertEqual(data["is_export"], 1)
 		self.assertEqual(data["tax_withholding_category"], "5015")
 		self.assertEqual(data["taxes"][0]["tax_amount_after_discount_amount"], 7)
+		self.assertEqual(data["taxes"][0]["is_vat"], 1)
 		self.assertEqual(data["withholding_tax_amount"], 7)
 		self.assertEqual(data["tax_exemption_reason_code"], "301")
 		self.assertEqual(data["is_istisna"], 1)
