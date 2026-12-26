@@ -591,8 +591,6 @@ class GIBEInvoiceAdapter(EInvoice):
 				continue
 			adjusted = tax.get("tax_amount_after_discount_amount")
 			if adjusted is None:
-				adjusted = tax.get("base_tax_amount_after_discount_amount")
-			if adjusted is None:
 				adjusted = tax.get("tax_amount")
 			gross += float(adjusted or 0)
 		if has_tax_entries:

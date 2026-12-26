@@ -135,6 +135,13 @@ class TestGIBInvoiceType(unittest.TestCase):
 		}
 		self.assertEqual(self.adapter._gross_vat_amount(invoice), 0)
 
+	def test_gross_vat_does_not_use_company_currency_base_amount(self):
+		invoice = {
+			"total_taxes_and_charges": 0,
+			"taxes": [{"base_tax_amount_after_discount_amount": 180, "account_head": "KDV - C"}],
+		}
+		self.assertEqual(self.adapter._gross_vat_amount(invoice), 0)
+
 	def test_tevkifat_xml_excludes_withholding_tax_from_gross_vat(self):
 		invoice = {
 			"name": "SI-TEVKIFAT-GROSS",
