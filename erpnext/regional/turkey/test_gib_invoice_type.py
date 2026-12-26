@@ -156,6 +156,27 @@ class TestGIBInvoiceType(unittest.TestCase):
 		with self.assertRaises(frappe.ValidationError):
 			self.adapter._build_ubl_tr_invoice(invoice)
 
+	def test_istisna_ignores_non_vat_charges_when_validating_zero_vat(self):
+		invoice = {
+			"name": "SI-ISTISNA-FREIGHT",
+			"currency": "TRY",
+			"company": "CADRO",
+			"customer": "CUST",
+			"net_total": 1000,
+			"grand_total": 1050,
+			"total_taxes_and_charges": 50,
+			"is_istisna": 1,
+			"tax_exemption_reason_code": "301",
+			"items": [],
+			"taxes": [{"tax_amount": 50, "charge_type": "Actual", "account_head": "Freight - CADRO"}],
+		}
+		with (
+			patch.object(self.adapter, "_get_company_tax_id", return_value="1234567890"),
+			patch.object(self.adapter, "_get_customer_tax_id", return_value="9876543210"),
+		):
+			xml = self.adapter._build_ubl_tr_invoice(invoice)
+		self.assertIn('<cbc:TaxAmount currencyID="TRY">0.00</cbc:TaxAmount>', xml)
+
 	def test_invoice_lines_use_the_invoice_currency(self):
 		xml = self.adapter._build_invoice_lines(
 			{

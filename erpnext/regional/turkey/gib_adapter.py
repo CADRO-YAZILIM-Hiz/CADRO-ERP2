@@ -593,12 +593,22 @@ class GIBEInvoiceAdapter(EInvoice):
 		).lower()
 		return any(marker in text for marker in ("tevkifat", "stopaj", "withholding"))
 
+	def _is_vat_tax_row(self, tax: dict) -> bool:
+		if self._is_withholding_tax_row(tax):
+			return False
+		if float(tax.get("tax_rate") or 0) != 0:
+			return True
+		text = " ".join(
+			str(tax.get(field) or "") for field in ("account_head", "tax_type", "description", "category")
+		).lower()
+		return "kdv" in text or "vat" in text
+
 	def _gross_vat_amount(self, invoice: dict) -> float:
 		taxes = invoice.get("taxes") or []
 		has_tax_entries = bool(taxes)
 		gross = 0.0
 		for tax in taxes:
-			if self._is_withholding_tax_row(tax):
+			if not self._is_vat_tax_row(tax):
 				continue
 			adjusted = tax.get("tax_amount_after_discount_amount")
 			if adjusted is None:
