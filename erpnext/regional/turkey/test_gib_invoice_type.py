@@ -235,6 +235,7 @@ class TestGIBInvoiceDataForwarding(unittest.TestCase):
 			"gib_invoice_type": "",
 			"is_export": 1,
 			"tax_withholding_category": "5015",
+			"tax_amount_after_discount_amount": 7,
 			"withholding_tax_base": 100,
 			"withholding_tax_amount": 7,
 			"withholding_tax_rate": 7,
@@ -269,6 +270,7 @@ class TestGIBInvoiceDataForwarding(unittest.TestCase):
 
 		self.assertEqual(data["is_export"], 1)
 		self.assertEqual(data["tax_withholding_category"], "5015")
+		self.assertEqual(data["tax_amount_after_discount_amount"], 7)
 		self.assertEqual(data["withholding_tax_amount"], 7)
 		self.assertEqual(data["tax_exemption_reason_code"], "301")
 		self.assertEqual(data["is_istisna"], 1)

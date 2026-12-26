@@ -229,6 +229,7 @@ def build_einvoice_invoice_data(si) -> dict:
 			{
 				"tax_rate": tax.tax_rate,
 				"tax_amount": tax.tax_amount,
+				"tax_amount_after_discount_amount": getattr(tax, "tax_amount_after_discount_amount", None),
 				"tax_type": getattr(tax, "tax_type", None),
 				"charge_type": getattr(tax, "charge_type", None),
 				"account_head": getattr(tax, "account_head", None),
