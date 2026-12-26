@@ -579,17 +579,20 @@ class GIBEInvoiceAdapter(EInvoice):
 
 	def _gross_vat_amount(self, invoice: dict) -> float:
 		taxes = invoice.get("taxes") or []
-		gross = sum(
-			float(
-				tax.get("tax_amount_after_discount_amount")
-				or tax.get("base_tax_amount_after_discount_amount")
-				or tax.get("tax_amount")
-				or 0
-			)
-			for tax in taxes
-			if not self._is_withholding_tax_row(tax)
-		)
-		return gross if gross > 0 else float(invoice.get("total_taxes_and_charges") or 0)
+		has_tax_entries = bool(taxes)
+		gross = 0.0
+		for tax in taxes:
+			if self._is_withholding_tax_row(tax):
+				continue
+			adjusted = tax.get("tax_amount_after_discount_amount")
+			if adjusted is None:
+				adjusted = tax.get("base_tax_amount_after_discount_amount")
+			if adjusted is None:
+				adjusted = tax.get("tax_amount")
+			gross += float(adjusted or 0)
+		if has_tax_entries:
+			return gross
+		return float(invoice.get("total_taxes_and_charges") or 0)
 
 	def _determine_invoice_type(self, invoice: dict) -> str:
 		"""Fatura tipi belirleme: SATIS, IADE, TEVKIFAT, ISTISNA, IHRACAT, OZELMATRAH."""

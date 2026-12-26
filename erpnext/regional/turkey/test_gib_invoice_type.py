@@ -96,6 +96,19 @@ class TestGIBInvoiceType(unittest.TestCase):
 		self.assertIn("<cbc:Name>KDV</cbc:Name>", xml)
 		self.assertIn("<cbc:TaxTypeCode>0015</cbc:TaxTypeCode>", xml)
 
+	def test_gross_vat_prefers_zero_adjusted_tax_amount(self):
+		invoice = {
+			"total_taxes_and_charges": 180,
+			"taxes": [
+				{
+					"tax_amount": 180,
+					"tax_amount_after_discount_amount": 0,
+					"account_head": "KDV - C",
+				}
+			],
+		}
+		self.assertEqual(self.adapter._gross_vat_amount(invoice), 0)
+
 	def test_tevkifat_xml_excludes_withholding_tax_from_gross_vat(self):
 		invoice = {
 			"name": "SI-TEVKIFAT-GROSS",
