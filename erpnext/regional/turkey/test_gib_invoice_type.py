@@ -69,6 +69,7 @@ class TestGIBInvoiceType(unittest.TestCase):
 		self.assertIn("<cac:TaxScheme>", xml)
 		self.assertIn("<cbc:ID>601</cbc:ID>", xml)
 		self.assertIn("<cbc:Name>STOPAJ</cbc:Name>", xml)
+		self.assertIn('<cbc:TaxInclusiveAmount currencyID="TRY">1250.00</cbc:TaxInclusiveAmount>', xml)
 		self.assertIn('<cbc:PayableAmount currencyID="TRY">1180.00</cbc:PayableAmount>', xml)
 
 	def test_istisna_xml_includes_exemption_reason_code(self):
@@ -260,7 +261,7 @@ class TestGIBInvoiceDataForwarding(unittest.TestCase):
 			total_taxes_and_charges=18,
 			is_return=0,
 			items=[],
-			taxes=[SimpleNamespace(tax_amount_after_discount_amount=7)],
+			taxes=[SimpleNamespace(tax_amount=7, tax_rate=7, tax_amount_after_discount_amount=7)],
 			meta=Meta(),
 			get=lambda field: field_values.get(field),
 		)
