@@ -238,7 +238,7 @@ class GIBEInvoiceAdapter(EInvoice):
 		tax_inclusive = payable
 		if invoice_type == "TEVKIFAT":
 			withholding_amount = float(invoice.get("withholding_tax_amount") or 0)
-			gross_from_components = line_extension + tax_total
+			gross_from_components = line_extension + tax_total + self._non_vat_charge_amount(invoice)
 			if abs(payable - gross_from_components + withholding_amount) <= 0.01:
 				tax_inclusive = payable + withholding_amount
 			elif abs(payable - gross_from_components) > 0.01:
@@ -596,12 +596,17 @@ class GIBEInvoiceAdapter(EInvoice):
 	def _is_vat_tax_row(self, tax: dict) -> bool:
 		if self._is_withholding_tax_row(tax):
 			return False
-		if float(tax.get("tax_rate") or 0) != 0:
-			return True
 		text = " ".join(
 			str(tax.get(field) or "") for field in ("account_head", "tax_type", "description", "category")
 		).lower()
-		return "kdv" in text or "vat" in text
+		return bool(tax.get("is_vat") or "kdv" in text or "vat" in text or tax.get("tax_type") == "VAT")
+
+	def _non_vat_charge_amount(self, invoice: dict) -> float:
+		return sum(
+			float(tax.get("tax_amount_after_discount_amount") or tax.get("tax_amount") or 0)
+			for tax in invoice.get("taxes") or []
+			if not self._is_vat_tax_row(tax) and not self._is_withholding_tax_row(tax)
+		)
 
 	def _gross_vat_amount(self, invoice: dict) -> float:
 		taxes = invoice.get("taxes") or []

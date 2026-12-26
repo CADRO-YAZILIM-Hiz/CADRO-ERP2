@@ -177,6 +177,28 @@ class TestGIBInvoiceType(unittest.TestCase):
 			xml = self.adapter._build_ubl_tr_invoice(invoice)
 		self.assertIn('<cbc:TaxAmount currencyID="TRY">0.00</cbc:TaxAmount>', xml)
 
+	def test_non_vat_charges_are_included_in_tevkifat_total_reconciliation(self):
+		invoice = {
+			"net_total": 1000,
+			"grand_total": 1160,
+			"total_taxes_and_charges": 230,
+			"is_tevkifat": 1,
+			"withholding_tax_base": 1000,
+			"withholding_tax_amount": 70,
+			"withholding_tax_rate": 7,
+			"tax_withholding_category": "5015",
+			"items": [],
+			"taxes": [
+				{"tax_amount": 180, "tax_rate": 18, "account_head": "KDV - C"},
+				{"tax_amount": 50, "charge_type": "Actual", "account_head": "Freight - C"},
+			],
+		}
+		self.assertEqual(self.adapter._gross_vat_amount(invoice), 180)
+		self.assertEqual(self.adapter._non_vat_charge_amount(invoice), 50)
+
+	def test_percentage_non_vat_charge_is_not_treated_as_vat(self):
+		self.assertFalse(self.adapter._is_vat_tax_row({"tax_rate": 10, "charge_type": "Actual"}))
+
 	def test_invoice_lines_use_the_invoice_currency(self):
 		xml = self.adapter._build_invoice_lines(
 			{
