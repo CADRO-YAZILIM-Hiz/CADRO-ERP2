@@ -174,8 +174,8 @@ class GIBEInvoiceAdapter(EInvoice):
 		line_count = len(items)
 		lines_xml = self._build_invoice_lines(invoice)
 
-		# KDV toplamı
-		tax_total = float(invoice.get("total_taxes_and_charges", 0))
+		# KDV toplamı: tevkifat/stopaj satırları brüt KDV toplamına dahil edilmez.
+		tax_total = self._gross_vat_amount(invoice)
 
 		tax_total_xml = f"""    <cac:TaxTotal>
         <cbc:TaxAmount currencyID="{currency}">{tax_total:.2f}</cbc:TaxAmount>
@@ -208,12 +208,7 @@ class GIBEInvoiceAdapter(EInvoice):
 
 		withholding_xml = ""
 		if invoice_type == "TEVKIFAT":
-			base = float(invoice.get("withholding_tax_base") or invoice.get("net_total") or 0)
-			withholding_amount = float(invoice.get("withholding_tax_amount") or 0)
-			withholding_rate = float(invoice.get("withholding_tax_rate") or 0)
-			category = str(
-				invoice.get("tax_withholding_category") or invoice.get("withholding_category") or ""
-			).strip()
+			base, withholding_amount, withholding_rate, category = self._withholding_details(invoice)
 			withholding_xml = f"""    <cac:WithholdingTaxTotal>
         <cbc:TaxAmount currencyID="{currency}">{withholding_amount:.2f}</cbc:TaxAmount>
         <cac:TaxSubtotal>
@@ -547,6 +542,47 @@ class GIBEInvoiceAdapter(EInvoice):
 		return status_map.get(response.get("status", "").lower(), DocumentStatus.FAILED)
 
 	# ---------- Yardımcı Metodlar ----------
+
+	def _normalize_withholding_category(self, category: str) -> str:
+		import re
+
+		code = str(category or "").strip()
+		match = re.search(r"(?<!\d)(\d{3,4})(?!\d)", code)
+		if re.fullmatch(r"\d{3,4}", code):
+			return code
+		if match:
+			return match.group(1)
+		raise frappe.ValidationError(frappe._("TEVKIFAT kategori kodu sayısal GİB kodu olmalıdır."))
+
+	def _withholding_details(self, invoice: dict) -> tuple[float, float, float, str]:
+		base = float(invoice.get("withholding_tax_base") or invoice.get("net_total") or 0)
+		amount = float(invoice.get("withholding_tax_amount") or 0)
+		rate = float(invoice.get("withholding_tax_rate") or 0)
+		category = str(
+			invoice.get("tax_withholding_category") or invoice.get("withholding_category") or ""
+		).strip()
+		if amount <= 0 or rate <= 0:
+			raise frappe.ValidationError(
+				frappe._("TEVKIFAT faturasında tevkifat tutarı ve oranı gereklidir.")
+			)
+		category = self._normalize_withholding_category(category)
+		return base, amount, rate, category
+
+	def _is_withholding_tax_row(self, tax: dict) -> bool:
+		if tax.get("is_tax_withholding_account"):
+			return True
+		text = " ".join(
+			str(tax.get(field) or "")
+			for field in ("account_head", "tax_type", "charge_type", "description", "category")
+		).lower()
+		return any(marker in text for marker in ("tevkifat", "stopaj", "withholding"))
+
+	def _gross_vat_amount(self, invoice: dict) -> float:
+		taxes = invoice.get("taxes") or []
+		gross = sum(
+			float(tax.get("tax_amount") or 0) for tax in taxes if not self._is_withholding_tax_row(tax)
+		)
+		return gross if gross > 0 else float(invoice.get("total_taxes_and_charges") or 0)
 
 	def _determine_invoice_type(self, invoice: dict) -> str:
 		"""Fatura tipi belirleme: SATIS, IADE, TEVKIFAT, ISTISNA, IHRACAT, OZELMATRAH."""

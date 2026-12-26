@@ -96,6 +96,59 @@ class TestGIBInvoiceType(unittest.TestCase):
 		self.assertIn("<cbc:Name>KDV</cbc:Name>", xml)
 		self.assertIn("<cbc:TaxTypeCode>0015</cbc:TaxTypeCode>", xml)
 
+	def test_tevkifat_xml_excludes_withholding_tax_from_gross_vat(self):
+		invoice = {
+			"name": "SI-TEVKIFAT-GROSS",
+			"posting_date": "2026-12-25",
+			"currency": "TRY",
+			"company": "CADRO",
+			"customer": "CUST",
+			"net_total": 1000,
+			"grand_total": 1180,
+			"total_taxes_and_charges": 250,
+			"is_tevkifat": 1,
+			"withholding_tax_base": 1000,
+			"withholding_tax_amount": 70,
+			"withholding_tax_rate": 7,
+			"tax_withholding_category": "5015",
+			"items": [],
+			"taxes": [
+				{"tax_amount": 180, "tax_rate": 18, "account_head": "KDV - C"},
+				{"tax_amount": 70, "tax_rate": 7, "account_head": "Tevkifat Payable - C"},
+			],
+		}
+		with (
+			patch.object(self.adapter, "_get_company_tax_id", return_value="1234567890"),
+			patch.object(self.adapter, "_get_customer_tax_id", return_value="9876543210"),
+		):
+			xml = self.adapter._build_ubl_tr_invoice(invoice)
+		self.assertIn('<cbc:TaxAmount currencyID="TRY">180.00</cbc:TaxAmount>', xml)
+
+	def test_withholding_category_resolves_named_code(self):
+		code = self.adapter._normalize_withholding_category("5015 Tevkifat")
+		self.assertEqual(code, "5015")
+
+	def test_tevkifat_requires_amount_and_rate(self):
+		invoice = {
+			"is_tevkifat": 1,
+			"tax_withholding_category": "5015",
+			"items": [],
+		}
+		with self.assertRaises(frappe.ValidationError):
+			self.adapter._build_ubl_tr_invoice(invoice)
+
+	def test_tevkifat_category_must_resolve_to_a_gib_code(self):
+		invoice = {
+			"is_tevkifat": 1,
+			"withholding_tax_base": 100,
+			"withholding_tax_amount": 7,
+			"withholding_tax_rate": 7,
+			"tax_withholding_category": "Bilinmeyen Kategori",
+			"items": [],
+		}
+		with self.assertRaises(frappe.ValidationError):
+			self.adapter._build_ubl_tr_invoice(invoice)
+
 
 class TestGIBInvoiceDataForwarding(unittest.TestCase):
 	def test_special_fields_are_forwarded_to_adapter_payload(self):
