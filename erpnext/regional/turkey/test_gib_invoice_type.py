@@ -226,6 +226,63 @@ class TestGIBInvoiceType(unittest.TestCase):
 			self.adapter._build_allowance_charge(invoice, "USD"),
 		)
 
+	def test_discount_is_reflected_once_in_legal_monetary_total(self):
+		invoice = {
+			"name": "SI-DISCOUNT-TOTAL",
+			"posting_date": "2026-12-25",
+			"currency": "TRY",
+			"company": "CADRO",
+			"customer": "CUST",
+			"net_total": 90,
+			"grand_total": 106.2,
+			"discount_amount": 11.8,
+			"apply_discount_on": "Grand Total",
+			"total_taxes_and_charges": 16.2,
+			"items": [{"item_name": "Service", "qty": 1, "rate": 100, "amount": 100}],
+			"taxes": [{"tax_amount": 16.2, "tax_amount_after_discount_amount": 16.2, "is_vat": 1}],
+		}
+		with (
+			patch.object(self.adapter, "_get_company_tax_id", return_value="1234567890"),
+			patch.object(self.adapter, "_get_customer_tax_id", return_value="9876543210"),
+		):
+			xml = self.adapter._build_ubl_tr_invoice(invoice)
+		self.assertIn('<cbc:LineExtensionAmount currencyID="TRY">100.00</cbc:LineExtensionAmount>', xml)
+		self.assertIn('<cbc:AllowanceTotalAmount currencyID="TRY">10.00</cbc:AllowanceTotalAmount>', xml)
+		self.assertIn('<cbc:TaxExclusiveAmount currencyID="TRY">90.00</cbc:TaxExclusiveAmount>', xml)
+		self.assertIn('<cbc:TaxInclusiveAmount currencyID="TRY">106.20</cbc:TaxInclusiveAmount>', xml)
+
+	def test_non_vat_charge_is_serialized_and_included_in_totals(self):
+		invoice = {
+			"name": "SI-FREIGHT",
+			"posting_date": "2026-12-25",
+			"currency": "TRY",
+			"company": "CADRO",
+			"customer": "CUST",
+			"net_total": 1000,
+			"grand_total": 1230,
+			"total_taxes_and_charges": 230,
+			"items": [],
+			"taxes": [
+				{"tax_amount": 180, "account_head": "KDV - C", "is_vat": 1},
+				{"tax_amount": 50, "charge_type": "Actual", "account_head": "Freight - C"},
+			],
+		}
+		with (
+			patch.object(self.adapter, "_get_company_tax_id", return_value="1234567890"),
+			patch.object(self.adapter, "_get_customer_tax_id", return_value="9876543210"),
+		):
+			xml = self.adapter._build_ubl_tr_invoice(invoice)
+		self.assertIn('<cbc:ChargeTotalAmount currencyID="TRY">50.00</cbc:ChargeTotalAmount>', xml)
+		self.assertIn("<cbc:ChargeIndicator>true</cbc:ChargeIndicator>", xml)
+		self.assertIn('<cbc:TaxExclusiveAmount currencyID="TRY">1050.00</cbc:TaxExclusiveAmount>', xml)
+		self.assertIn('<cbc:TaxInclusiveAmount currencyID="TRY">1230.00</cbc:TaxInclusiveAmount>', xml)
+
+	def test_allowance_amount_precedes_base_amount(self):
+		xml = self.adapter._build_allowance_charge(
+			{"net_total": 90, "discount_amount": 10}, "TRY"
+		)
+		self.assertLess(xml.index("<cbc:Amount"), xml.index("<cbc:BaseAmount"))
+
 	def test_gross_vat_prefers_zero_adjusted_tax_amount(self):
 		invoice = {
 			"total_taxes_and_charges": 180,
@@ -238,6 +295,40 @@ class TestGIBInvoiceType(unittest.TestCase):
 			],
 		}
 		self.assertEqual(self.adapter._gross_vat_amount(invoice), 0)
+
+	def test_explicit_vat_flag_is_forwarded_even_when_false(self):
+		field_values = {}
+
+		class Meta:
+			@staticmethod
+			def has_field(field):
+				return False
+
+		tax = SimpleNamespace(
+			tax_amount=50,
+			tax_rate=18,
+			tax_amount_after_discount_amount=0,
+			is_vat=0,
+		)
+		si = SimpleNamespace(
+			name="SI-001",
+			posting_date="2026-12-25",
+			currency="TRY",
+			company="CADRO",
+			customer="Customer",
+			customer_name="Customer Name",
+			net_total=100,
+			grand_total=100,
+			total_taxes_and_charges=0,
+			is_return=0,
+			items=[],
+			taxes=[tax],
+			meta=Meta(),
+			get=lambda field: field_values.get(field),
+		)
+		with patch.object(frappe.db, "get_value", side_effect=["1234567890", "9876543210"]):
+			data = build_einvoice_invoice_data(si)
+		self.assertEqual(data["taxes"][0]["is_vat"], 0)
 
 	def test_gross_vat_does_not_use_company_currency_base_amount(self):
 		invoice = {

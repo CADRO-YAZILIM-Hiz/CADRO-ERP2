@@ -174,6 +174,7 @@ class GIBEInvoiceAdapter(EInvoice):
 		line_count = len(items)
 		lines_xml = self._build_invoice_lines(invoice)
 		allowance_xml = self._build_allowance_charge(invoice, currency)
+		charge_xml = self._build_non_vat_charges(invoice, currency)
 
 		# KDV toplamı: tevkifat/stopaj satırları brüt KDV toplamına dahil edilmez.
 		tax_total = self._gross_vat_amount(invoice)
@@ -233,15 +234,27 @@ class GIBEInvoiceAdapter(EInvoice):
     </cac:WithholdingTaxTotal>"""
 
 		# Parasal toplamlar
-		line_extension = float(invoice.get("net_total", 0))
-		tax_exclusive = line_extension
+		line_extension = self._line_extension_amount(invoice)
+		allowance_amount = self._allowance_amount(invoice, line_extension)
+		non_vat_charges = self._non_vat_charge_amount(invoice)
+		tax_exclusive = line_extension - allowance_amount + non_vat_charges
 		payable = float(invoice.get("grand_total", 0))
-		tax_inclusive = payable
+		tax_inclusive = tax_exclusive + tax_total
+		allowance_total_xml = (
+			f'<cbc:AllowanceTotalAmount currencyID="{currency}">{allowance_amount:.2f}</cbc:AllowanceTotalAmount>'
+			if allowance_amount
+			else ""
+		)
+		charge_total_xml = (
+			f'<cbc:ChargeTotalAmount currencyID="{currency}">{non_vat_charges:.2f}</cbc:ChargeTotalAmount>'
+			if non_vat_charges
+			else ""
+		)
 		if invoice_type == "TEVKIFAT":
 			withholding_amount = float(invoice.get("withholding_tax_amount") or 0)
-			gross_from_components = line_extension + tax_total + self._non_vat_charge_amount(invoice)
+			gross_from_components = tax_exclusive + tax_total
 			if abs(payable - gross_from_components + withholding_amount) <= 0.01:
-				tax_inclusive = payable + withholding_amount
+				tax_inclusive = gross_from_components
 			elif abs(payable - gross_from_components) > 0.01:
 				raise frappe.ValidationError(
 					frappe._("TEVKIFAT faturasında brüt ve ödenecek toplamlar tutarsız.")
@@ -264,13 +277,16 @@ class GIBEInvoiceAdapter(EInvoice):
     <cbc:LineCountNumeric>{line_count}</cbc:LineCountNumeric>
     {self._build_supplier_party(supplier_vkn, invoice)}
     {self._build_customer_party(customer_vkn, invoice)}
-{allowance_xml}
-{tax_total_xml}
-{withholding_xml}
+	{tax_total_xml}
+	{withholding_xml}
+	{allowance_xml}
+	{charge_xml}
     <cac:LegalMonetaryTotal>
         <cbc:LineExtensionAmount currencyID="{currency}">{line_extension:.2f}</cbc:LineExtensionAmount>
         <cbc:TaxExclusiveAmount currencyID="{currency}">{tax_exclusive:.2f}</cbc:TaxExclusiveAmount>
         <cbc:TaxInclusiveAmount currencyID="{currency}">{tax_inclusive:.2f}</cbc:TaxInclusiveAmount>
+			{allowance_total_xml}
+			{charge_total_xml}
         <cbc:PayableAmount currencyID="{currency}">{payable:.2f}</cbc:PayableAmount>
     </cac:LegalMonetaryTotal>
     {lines_xml}
@@ -330,15 +346,49 @@ class GIBEInvoiceAdapter(EInvoice):
 		return "\n    ".join(lines)
 
 	def _build_allowance_charge(self, invoice: dict, currency: str) -> str:
-		amount = float(invoice.get("discount_amount") or 0)
+		line_extension = self._line_extension_amount(invoice)
+		amount = self._allowance_amount(invoice, line_extension)
 		if amount <= 0:
 			return ""
-		base_amount = float(invoice.get("net_total", 0)) + amount
+		base_amount = line_extension
 		return f"""    <cac:AllowanceCharge>
         <cbc:ChargeIndicator>false</cbc:ChargeIndicator>
-        <cbc:BaseAmount currencyID="{currency}">{base_amount:.2f}</cbc:BaseAmount>
         <cbc:Amount currencyID="{currency}">{amount:.2f}</cbc:Amount>
+		<cbc:BaseAmount currencyID="{currency}">{base_amount:.2f}</cbc:BaseAmount>
     </cac:AllowanceCharge>"""
+
+	def _build_non_vat_charges(self, invoice: dict, currency: str) -> str:
+		charges = []
+		for tax in invoice.get("taxes") or []:
+			if self._is_vat_tax_row(tax) or self._is_withholding_tax_row(tax):
+				continue
+			amount = float(tax.get("tax_amount_after_discount_amount") or tax.get("tax_amount") or 0)
+			if amount <= 0:
+				continue
+			charges.append(
+				f"""    <cac:AllowanceCharge>
+        <cbc:ChargeIndicator>true</cbc:ChargeIndicator>
+        <cbc:Amount currencyID="{currency}">{amount:.2f}</cbc:Amount>
+        <cbc:BaseAmount currencyID="{currency}">{amount:.2f}</cbc:BaseAmount>
+    </cac:AllowanceCharge>"""
+			)
+		return "\n".join(charges)
+
+	def _line_extension_amount(self, invoice: dict) -> float:
+		items = invoice.get("items") or []
+		if items:
+			return sum(float(item.get("amount") or 0) for item in items)
+		return float(invoice.get("net_total") or 0) + float(invoice.get("discount_amount") or 0)
+
+	def _allowance_amount(self, invoice: dict, line_extension: float) -> float:
+		discount = float(invoice.get("discount_amount") or 0)
+		if discount <= 0:
+			return 0.0
+		if str(invoice.get("apply_discount_on") or "").strip().lower() == "grand total":
+			pre_tax_discount = line_extension - float(invoice.get("net_total") or 0)
+			if pre_tax_discount >= 0:
+				return pre_tax_discount
+		return discount
 
 	# ---------- SBDH Zarf ----------
 

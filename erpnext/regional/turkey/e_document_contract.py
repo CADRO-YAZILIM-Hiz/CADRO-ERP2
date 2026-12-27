@@ -216,6 +216,8 @@ def build_einvoice_invoice_data(si) -> dict:
 		"discount_amount": getattr(si, "discount_amount", 0),
 		"base_discount_amount": getattr(si, "base_discount_amount", 0),
 		"additional_discount_percentage": getattr(si, "additional_discount_percentage", 0),
+		"apply_discount_on": getattr(si, "apply_discount_on", None),
+		"is_cash_or_non_trade_discount": getattr(si, "is_cash_or_non_trade_discount", 0),
 		"payment_terms_template": getattr(si, "payment_terms_template", None),
 		"company_tax_id": frappe.db.get_value("Company", si.company, "tax_id"),
 		"customer_tax_id": frappe.db.get_value("Customer", si.customer, "tax_id"),
