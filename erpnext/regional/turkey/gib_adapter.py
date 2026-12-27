@@ -263,7 +263,7 @@ class GIBEInvoiceAdapter(EInvoice):
 			)
 			if abs(payable - gross_from_components + withholding_amount + settlement_discount) <= 0.01:
 				tax_inclusive = gross_from_components
-			elif abs(payable - gross_from_components) > 0.01:
+			elif abs(payable - gross_from_components + withholding_amount) > 0.01:
 				raise frappe.ValidationError(
 					frappe._("TEVKIFAT faturasında brüt ve ödenecek toplamlar tutarsız.")
 				)
@@ -337,8 +337,8 @@ class GIBEInvoiceAdapter(EInvoice):
 		for idx, item in enumerate(items, 1):
 			item_name = str(item.get("item_name", ""))
 			qty = float(item.get("qty", 1))
-			rate = float(item.get("net_rate") or item.get("rate") or 0)
-			amount = float(item.get("net_amount") or item.get("amount") or 0)
+			rate = self._preferred_amount(item, "net_rate", "rate")
+			amount = self._preferred_amount(item, "net_amount", "amount")
 			lines.append(
 				f"""<cac:InvoiceLine>
         <cbc:ID>{idx}</cbc:ID>
@@ -371,7 +371,7 @@ class GIBEInvoiceAdapter(EInvoice):
 		for tax in invoice.get("taxes") or []:
 			if self._is_vat_tax_row(tax) or self._is_withholding_tax_row(tax):
 				continue
-			amount = float(tax.get("tax_amount_after_discount_amount") or tax.get("tax_amount") or 0)
+			amount = self._preferred_amount(tax, "tax_amount_after_discount_amount", "tax_amount")
 			if amount == 0:
 				continue
 			charge_indicator = "true" if amount > 0 else "false"
@@ -399,9 +399,9 @@ class GIBEInvoiceAdapter(EInvoice):
 	def _non_vat_allowance_amount(self, invoice: dict) -> float:
 		return abs(
 			sum(
-				float(tax.get("tax_amount_after_discount_amount") or tax.get("tax_amount") or 0)
+				self._preferred_amount(tax, "tax_amount_after_discount_amount", "tax_amount")
 				for tax in invoice.get("taxes") or []
-				if float(tax.get("tax_amount_after_discount_amount") or tax.get("tax_amount") or 0) < 0
+				if self._preferred_amount(tax, "tax_amount_after_discount_amount", "tax_amount") < 0
 				and not self._is_vat_tax_row(tax)
 				and not self._is_withholding_tax_row(tax)
 			)
@@ -410,7 +410,7 @@ class GIBEInvoiceAdapter(EInvoice):
 	def _line_extension_amount(self, invoice: dict) -> float:
 		items = invoice.get("items") or []
 		if items:
-			return sum(float(item.get("net_amount") or item.get("amount") or 0) for item in items)
+			return sum(self._preferred_amount(item, "net_amount", "amount") for item in items)
 		return float(invoice.get("net_total") or 0) + float(invoice.get("discount_amount") or 0)
 
 	def _allowance_amount(self, invoice: dict, line_extension: float) -> float:
@@ -424,6 +424,11 @@ class GIBEInvoiceAdapter(EInvoice):
 		if invoice.get("is_cash_or_non_trade_discount"):
 			return 0.0
 		return discount
+
+	@staticmethod
+	def _preferred_amount(values: dict, preferred: str, fallback: str) -> float:
+		value = values.get(preferred)
+		return float(value if value is not None else values.get(fallback) or 0)
 
 	# ---------- SBDH Zarf ----------
 
