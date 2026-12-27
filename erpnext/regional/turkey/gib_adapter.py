@@ -175,6 +175,7 @@ class GIBEInvoiceAdapter(EInvoice):
 		lines_xml = self._build_invoice_lines(invoice)
 		allowance_xml = self._build_allowance_charge(invoice, currency)
 		charge_xml = self._build_non_vat_charges(invoice, currency)
+		payment_terms_xml = self._build_payment_terms(invoice, currency)
 
 		# KDV toplamı: tevkifat/stopaj satırları brüt KDV toplamına dahil edilmez.
 		tax_total = self._gross_vat_amount(invoice)
@@ -284,6 +285,7 @@ class GIBEInvoiceAdapter(EInvoice):
     <cbc:LineCountNumeric>{line_count}</cbc:LineCountNumeric>
     {self._build_supplier_party(supplier_vkn, invoice)}
     {self._build_customer_party(customer_vkn, invoice)}
+	{payment_terms_xml}
 	{allowance_xml}
 	{charge_xml}
 	{tax_total_xml}
@@ -382,6 +384,17 @@ class GIBEInvoiceAdapter(EInvoice):
     </cac:AllowanceCharge>"""
 			)
 		return "\n".join(charges)
+
+	def _build_payment_terms(self, invoice: dict, currency: str) -> str:
+		if not invoice.get("is_cash_or_non_trade_discount"):
+			return ""
+		amount = float(invoice.get("discount_amount") or 0)
+		if amount <= 0:
+			return ""
+		return f"""    <cac:PaymentTerms>
+        <cbc:Note>Cash or non-trade settlement discount</cbc:Note>
+        <cbc:SettlementDiscountAmount currencyID="{currency}">{amount:.2f}</cbc:SettlementDiscountAmount>
+    </cac:PaymentTerms>"""
 
 	def _non_vat_allowance_amount(self, invoice: dict) -> float:
 		return abs(
@@ -690,6 +703,7 @@ class GIBEInvoiceAdapter(EInvoice):
 		return sum(
 			float(tax.get("tax_amount_after_discount_amount") or tax.get("tax_amount") or 0)
 			for tax in invoice.get("taxes") or []
+			if float(tax.get("tax_amount_after_discount_amount") or tax.get("tax_amount") or 0) > 0
 			if not self._is_vat_tax_row(tax) and not self._is_withholding_tax_row(tax)
 		)
 
