@@ -278,9 +278,7 @@ class TestGIBInvoiceType(unittest.TestCase):
 		self.assertIn('<cbc:TaxInclusiveAmount currencyID="TRY">1230.00</cbc:TaxInclusiveAmount>', xml)
 
 	def test_allowance_amount_precedes_base_amount(self):
-		xml = self.adapter._build_allowance_charge(
-			{"net_total": 90, "discount_amount": 10}, "TRY"
-		)
+		xml = self.adapter._build_allowance_charge({"net_total": 90, "discount_amount": 10}, "TRY")
 		self.assertLess(xml.index("<cbc:Amount"), xml.index("<cbc:BaseAmount"))
 
 	def test_gross_vat_prefers_zero_adjusted_tax_amount(self):

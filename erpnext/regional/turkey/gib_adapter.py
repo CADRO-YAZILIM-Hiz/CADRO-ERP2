@@ -271,7 +271,7 @@ class GIBEInvoiceAdapter(EInvoice):
     <cbc:CopyIndicator>false</cbc:CopyIndicator>
     <cbc:UUID>{self._generate_uuid()}</cbc:UUID>
     <cbc:IssueDate>{issue_date}</cbc:IssueDate>
-    <cbc:IssueTime>{datetime.now(timezone.utc).strftime('%H:%M:%S')}</cbc:IssueTime>
+	<cbc:IssueTime>{datetime.now(timezone.utc).strftime("%H:%M:%S")}</cbc:IssueTime>
     <cbc:InvoiceTypeCode>{invoice_type}</cbc:InvoiceTypeCode>
     <cbc:DocumentCurrencyCode>{currency}</cbc:DocumentCurrencyCode>
     <cbc:LineCountNumeric>{line_count}</cbc:LineCountNumeric>
@@ -446,23 +446,23 @@ class GIBEInvoiceAdapter(EInvoice):
 		return f"""<?xml version="1.0" encoding="UTF-8"?>
 <StandardBusinessDocument xmlns="http://www.unece.org/cefact/namespaces/StandardBusinessDocumentHeader">
     <StandardBusinessDocumentHeader>
-        <HeaderVersion>{h['version']}</HeaderVersion>
+		<HeaderVersion>{h["version"]}</HeaderVersion>
         <Sender>
-            <Identifier Authority="GIB">{h['sender']}</Identifier>
+			<Identifier Authority="GIB">{h["sender"]}</Identifier>
         </Sender>
         <Receiver>
-            <Identifier Authority="GIB">{h['receiver']}</Identifier>
+			<Identifier Authority="GIB">{h["receiver"]}</Identifier>
         </Receiver>
         <DocumentIdentification>
-            <Standard>{h['document_id']['standard']}</Standard>
-            <TypeVersion>{h['document_id']['type_version']}</TypeVersion>
-            <InstanceIdentifier>{h['document_id']['instance_id']}</InstanceIdentifier>
-            <Type>{h['document_id']['type']}</Type>
-            <CreationDateAndTime>{h['document_id']['creation_time']}</CreationDateAndTime>
+			<Standard>{h["document_id"]["standard"]}</Standard>
+			<TypeVersion>{h["document_id"]["type_version"]}</TypeVersion>
+			<InstanceIdentifier>{h["document_id"]["instance_id"]}</InstanceIdentifier>
+			<Type>{h["document_id"]["type"]}</Type>
+			<CreationDateAndTime>{h["document_id"]["creation_time"]}</CreationDateAndTime>
         </DocumentIdentification>
     </StandardBusinessDocumentHeader>
     <Package>
-        {envelope['package']}
+		{envelope["package"]}
     </Package>
 </StandardBusinessDocument>"""
 
@@ -545,7 +545,7 @@ class GIBEInvoiceAdapter(EInvoice):
 			except HTTPError as e:
 				last_error = e
 				error_body = e.read().decode("utf-8", errors="replace")[:500]
-				logger.warning(f"[GIB] HTTP {e.code} attempt {attempt}/{GIB_MAX_RETRIES}: " f"{error_body}")
+				logger.warning(f"[GIB] HTTP {e.code} attempt {attempt}/{GIB_MAX_RETRIES}: {error_body}")
 			except URLError as e:
 				last_error = e
 				logger.warning(f"[GIB] Connection error attempt {attempt}/{GIB_MAX_RETRIES}: {e}")
@@ -736,7 +736,7 @@ class GIBEInvoiceAdapter(EInvoice):
     <cbc:ID>{self._generate_uuid()}</cbc:ID>
     <cbc:UUID>{self._generate_uuid()}</cbc:UUID>
     <cbc:IssueDate>{datetime.now(timezone.utc).date()}</cbc:IssueDate>
-    <cbc:IssueTime>{datetime.now(timezone.utc).strftime('%H:%M:%S')}</cbc:IssueTime>
+	<cbc:IssueTime>{datetime.now(timezone.utc).strftime("%H:%M:%S")}</cbc:IssueTime>
     <cbc:ResponseCode>Accepted</cbc:ResponseCode>
     <cac:DocumentResponse>
         <cac:Response>
