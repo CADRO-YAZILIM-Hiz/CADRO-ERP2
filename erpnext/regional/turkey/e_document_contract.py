@@ -228,6 +228,8 @@ def build_einvoice_invoice_data(si) -> dict:
 				"qty": item.qty,
 				"rate": item.rate,
 				"amount": item.amount,
+				"net_amount": getattr(item, "net_amount", None),
+				"net_rate": getattr(item, "net_rate", None),
 			}
 			for item in si.items
 		],
@@ -244,7 +246,7 @@ def build_einvoice_invoice_data(si) -> dict:
 				"is_tax_withholding_account": getattr(tax, "is_tax_withholding_account", 0),
 			}
 			for tax in si.taxes
-			if tax.tax_amount > 0
+			if tax.tax_amount != 0
 		]
 		if hasattr(si, "taxes")
 		else [],

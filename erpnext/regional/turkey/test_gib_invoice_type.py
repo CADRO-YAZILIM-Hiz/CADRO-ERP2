@@ -277,6 +277,67 @@ class TestGIBInvoiceType(unittest.TestCase):
 		self.assertIn('<cbc:TaxExclusiveAmount currencyID="TRY">1050.00</cbc:TaxExclusiveAmount>', xml)
 		self.assertIn('<cbc:TaxInclusiveAmount currencyID="TRY">1230.00</cbc:TaxInclusiveAmount>', xml)
 
+	def test_negative_non_vat_adjustment_is_serialized_as_allowance(self):
+		invoice = {
+			"currency": "TRY",
+			"net_total": 1000,
+			"grand_total": 1130,
+			"items": [],
+			"taxes": [
+				{"tax_amount": 180, "account_head": "KDV - C", "is_vat": 1},
+				{"tax_amount": -50, "account_head": "Discount Tax - C"},
+			],
+		}
+		with (
+			patch.object(self.adapter, "_get_company_tax_id", return_value="1234567890"),
+			patch.object(self.adapter, "_get_customer_tax_id", return_value="9876543210"),
+		):
+			xml = self.adapter._build_ubl_tr_invoice(invoice)
+		self.assertIn('<cbc:Amount currencyID="TRY">50.00</cbc:Amount>', xml)
+		self.assertIn('<cbc:AllowanceTotalAmount currencyID="TRY">50.00</cbc:AllowanceTotalAmount>', xml)
+		self.assertIn('<cbc:TaxExclusiveAmount currencyID="TRY">950.00</cbc:TaxExclusiveAmount>', xml)
+
+	def test_allowance_charge_is_before_tax_total(self):
+		invoice = {"currency": "TRY", "net_total": 90, "discount_amount": 10, "items": []}
+		with (
+			patch.object(self.adapter, "_get_company_tax_id", return_value="1234567890"),
+			patch.object(self.adapter, "_get_customer_tax_id", return_value="9876543210"),
+		):
+			xml = self.adapter._build_ubl_tr_invoice(invoice)
+		self.assertLess(xml.index("<cac:AllowanceCharge>"), xml.index("<cac:TaxTotal>"))
+
+	def test_tax_inclusive_item_uses_forwarded_tax_exclusive_amount(self):
+		invoice = {
+			"currency": "TRY",
+			"net_total": 100,
+			"grand_total": 118,
+			"items": [{"item_name": "Service", "qty": 1, "rate": 118, "amount": 118, "net_amount": 100}],
+			"taxes": [{"tax_amount": 18, "is_vat": 1}],
+		}
+		self.assertIn(">100.00</cbc:LineExtensionAmount>", self.adapter._build_invoice_lines(invoice))
+
+	def test_cash_discount_is_reconciled_without_reducing_gross_tax(self):
+		invoice = {
+			"currency": "TRY",
+			"net_total": 1000,
+			"grand_total": 1100,
+			"is_tevkifat": 1,
+			"is_cash_or_non_trade_discount": 1,
+			"discount_amount": 10,
+			"withholding_tax_base": 1000,
+			"withholding_tax_amount": 70,
+			"withholding_tax_rate": 7,
+			"tax_withholding_category": "5015",
+			"items": [],
+			"taxes": [{"tax_amount": 180, "is_vat": 1}],
+		}
+		with (
+			patch.object(self.adapter, "_get_company_tax_id", return_value="1234567890"),
+			patch.object(self.adapter, "_get_customer_tax_id", return_value="9876543210"),
+		):
+			xml = self.adapter._build_ubl_tr_invoice(invoice)
+		self.assertIn('<cbc:TaxInclusiveAmount currencyID="TRY">1180.00</cbc:TaxInclusiveAmount>', xml)
+
 	def test_allowance_amount_precedes_base_amount(self):
 		xml = self.adapter._build_allowance_charge({"net_total": 90, "discount_amount": 10}, "TRY")
 		self.assertLess(xml.index("<cbc:Amount"), xml.index("<cbc:BaseAmount"))
