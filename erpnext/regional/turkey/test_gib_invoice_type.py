@@ -94,6 +94,7 @@ class TestGIBInvoiceType(unittest.TestCase):
 			patch.object(self.adapter, "_get_company_tax_id", return_value="1234567890"),
 			patch.object(self.adapter, "_get_customer_tax_id", return_value="9876543210"),
 		):
+			self.assertEqual(self.adapter._line_extension_amount(invoice), 1000)
 			xml = self.adapter._build_ubl_tr_invoice(invoice)
 		self.assertIn('<cbc:TaxInclusiveAmount currencyID="TRY">1180.00</cbc:TaxInclusiveAmount>', xml)
 		self.assertIn(
