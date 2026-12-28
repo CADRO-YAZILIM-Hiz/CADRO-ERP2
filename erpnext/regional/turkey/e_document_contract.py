@@ -235,7 +235,7 @@ def build_einvoice_invoice_data(si) -> dict:
 		],
 		"taxes": [
 			{
-				"tax_rate": tax.tax_rate,
+				"tax_rate": getattr(tax, "tax_rate", getattr(tax, "rate", 0)),
 				"tax_amount": tax.tax_amount,
 				"tax_amount_after_discount_amount": getattr(tax, "tax_amount_after_discount_amount", None),
 				"is_vat": getattr(tax, "is_vat", None),

@@ -378,7 +378,7 @@ class GIBEInvoiceAdapter(EInvoice):
 	def _build_non_vat_charges(self, invoice: dict, currency: str) -> str:
 		charges = []
 		for tax in invoice.get("taxes") or []:
-			if self._is_vat_tax_row(tax) or self._is_withholding_tax_row(tax):
+			if not self._is_document_charge_row(tax):
 				continue
 			amount = self._preferred_amount(tax, "tax_amount_after_discount_amount", "tax_amount")
 			if amount == 0:
@@ -721,12 +721,24 @@ class GIBEInvoiceAdapter(EInvoice):
 		).lower()
 		return bool(tax.get("is_vat") or "kdv" in text or "vat" in text or tax.get("tax_type") == "VAT")
 
+	def _is_document_charge_row(self, tax: dict) -> bool:
+		if self._is_vat_tax_row(tax) or self._is_withholding_tax_row(tax):
+			return False
+		text = " ".join(
+			str(tax.get(field) or "") for field in ("account_head", "tax_type", "description", "category")
+		).lower()
+		return (
+			tax.get("is_charge")
+			or tax.get("charge_type") == "Actual"
+			or any(marker in text for marker in ("freight", "navlun", "shipping", "insurance", "sigorta"))
+		)
+
 	def _non_vat_charge_amount(self, invoice: dict) -> float:
 		return sum(
 			self._preferred_amount(tax, "tax_amount_after_discount_amount", "tax_amount")
 			for tax in invoice.get("taxes") or []
 			if self._preferred_amount(tax, "tax_amount_after_discount_amount", "tax_amount") > 0
-			if not self._is_vat_tax_row(tax) and not self._is_withholding_tax_row(tax)
+			if self._is_document_charge_row(tax)
 		)
 
 	def _gross_vat_amount(self, invoice: dict) -> float:
