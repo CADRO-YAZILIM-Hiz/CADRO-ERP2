@@ -181,9 +181,7 @@ class GIBEInvoiceAdapter(EInvoice):
 		tax_total = self._gross_vat_amount(invoice)
 		other_tax_total = self._other_tax_amount(invoice)
 
-		tax_total_xml = f"""    <cac:TaxTotal>
-        <cbc:TaxAmount currencyID="{currency}">{tax_total:.2f}</cbc:TaxAmount>
-    </cac:TaxTotal>"""
+		tax_total_xml = self._build_tax_total_xml(invoice, currency, tax_total, other_tax_total)
 
 		if invoice_type == "ISTISNA":
 			if abs(tax_total) > 0.01:
@@ -380,7 +378,9 @@ class GIBEInvoiceAdapter(EInvoice):
 		charges = []
 		for tax in invoice.get("taxes") or []:
 			amount = self._preferred_amount(tax, "tax_amount_after_discount_amount", "tax_amount")
-			if not self._is_document_charge_row(tax) and amount >= 0:
+			if (self._is_vat_tax_row(tax) or self._is_withholding_tax_row(tax)) or (
+				not self._is_document_charge_row(tax) and amount >= 0
+			):
 				continue
 			if amount == 0:
 				continue
@@ -394,6 +394,26 @@ class GIBEInvoiceAdapter(EInvoice):
     </cac:AllowanceCharge>"""
 			)
 		return "\n".join(charges)
+
+	def _build_tax_total_xml(
+		self, invoice: dict, currency: str, vat_amount: float, other_tax_amount: float
+	) -> str:
+		subtotals = f"""        <cac:TaxSubtotal>
+			<cbc:TaxableAmount currencyID="{currency}">{float(invoice.get("net_total") or 0):.2f}</cbc:TaxableAmount>
+			<cbc:TaxAmount currencyID="{currency}">{vat_amount:.2f}</cbc:TaxAmount>
+			<cac:TaxCategory><cac:TaxScheme><cbc:ID>0015</cbc:ID><cbc:Name>KDV</cbc:Name></cac:TaxScheme></cac:TaxCategory>
+		</cac:TaxSubtotal>"""
+		if other_tax_amount:
+			subtotals += f"""
+		<cac:TaxSubtotal>
+			<cbc:TaxableAmount currencyID="{currency}">{float(invoice.get("net_total") or 0):.2f}</cbc:TaxableAmount>
+			<cbc:TaxAmount currencyID="{currency}">{other_tax_amount:.2f}</cbc:TaxAmount>
+			<cac:TaxCategory><cac:TaxScheme><cbc:ID>OTHER</cbc:ID><cbc:Name>Other tax</cbc:Name></cac:TaxScheme></cac:TaxCategory>
+		</cac:TaxSubtotal>"""
+		return f"""    <cac:TaxTotal>
+		<cbc:TaxAmount currencyID="{currency}">{vat_amount + other_tax_amount:.2f}</cbc:TaxAmount>
+{subtotals}
+	</cac:TaxTotal>"""
 
 	def _build_payment_terms(self, invoice: dict, currency: str) -> str:
 		if not invoice.get("is_cash_or_non_trade_discount"):
@@ -422,6 +442,7 @@ class GIBEInvoiceAdapter(EInvoice):
 			self._preferred_amount(tax, "tax_amount_after_discount_amount", "tax_amount")
 			for tax in invoice.get("taxes") or []
 			if self._is_other_tax_row(tax)
+			and self._preferred_amount(tax, "tax_amount_after_discount_amount", "tax_amount") > 0
 		)
 
 	def _line_extension_amount(self, invoice: dict) -> float:

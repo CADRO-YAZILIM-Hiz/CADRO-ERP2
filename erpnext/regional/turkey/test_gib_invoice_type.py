@@ -319,6 +319,26 @@ class TestGIBInvoiceType(unittest.TestCase):
 		self.assertIn('<cbc:Amount currencyID="TRY">50.00</cbc:Amount>', xml)
 		self.assertIn('<cbc:AllowanceTotalAmount currencyID="TRY">50.00</cbc:AllowanceTotalAmount>', xml)
 		self.assertIn('<cbc:TaxExclusiveAmount currencyID="TRY">950.00</cbc:TaxExclusiveAmount>', xml)
+		self.assertIn('<cbc:TaxInclusiveAmount currencyID="TRY">1130.00</cbc:TaxInclusiveAmount>', xml)
+
+	def test_other_tax_is_emitted_in_tax_total(self):
+		invoice = {
+			"currency": "TRY",
+			"net_total": 1000,
+			"grand_total": 1230,
+			"items": [],
+			"taxes": [
+				{"tax_amount": 180, "is_vat": 1},
+				{"tax_amount": 50, "account_head": "ÖTV - C"},
+				{"tax_amount": 0, "charge_type": "Actual", "account_head": "Freight - C"},
+			],
+		}
+		with (
+			patch.object(self.adapter, "_get_company_tax_id", return_value="1234567890"),
+			patch.object(self.adapter, "_get_customer_tax_id", return_value="9876543210"),
+		):
+			xml = self.adapter._build_ubl_tr_invoice(invoice)
+		self.assertIn('<cbc:TaxAmount currencyID="TRY">230.00</cbc:TaxAmount>', xml)
 
 	def test_allowance_charge_is_before_tax_total(self):
 		invoice = {"currency": "TRY", "net_total": 90, "discount_amount": 10, "items": []}
