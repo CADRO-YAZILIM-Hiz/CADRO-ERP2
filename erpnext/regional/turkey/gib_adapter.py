@@ -237,12 +237,13 @@ class GIBEInvoiceAdapter(EInvoice):
 		# Parasal toplamlar
 		line_extension = self._line_extension_amount(invoice)
 		allowance_amount = self._allowance_amount(invoice, line_extension)
+		document_allowance = allowance_amount if not invoice.get("items") else 0.0
 		non_vat_charges = self._non_vat_charge_amount(invoice)
 		non_vat_allowances = self._non_vat_allowance_amount(invoice)
-		tax_exclusive = line_extension - non_vat_allowances + non_vat_charges
+		tax_exclusive = line_extension - document_allowance - non_vat_allowances + non_vat_charges
 		payable = float(invoice.get("grand_total", 0))
 		tax_inclusive = tax_exclusive + tax_total
-		total_allowance_amount = allowance_amount + non_vat_allowances
+		total_allowance_amount = document_allowance + non_vat_allowances
 		allowance_total_xml = (
 			f'<cbc:AllowanceTotalAmount currencyID="{currency}">{total_allowance_amount:.2f}</cbc:AllowanceTotalAmount>'
 			if total_allowance_amount
@@ -357,6 +358,8 @@ class GIBEInvoiceAdapter(EInvoice):
 	def _build_allowance_charge(self, invoice: dict, currency: str) -> str:
 		line_extension = self._line_extension_amount(invoice)
 		amount = self._allowance_amount(invoice, line_extension)
+		if invoice.get("items"):
+			return ""
 		if amount <= 0:
 			return ""
 		base_amount = line_extension

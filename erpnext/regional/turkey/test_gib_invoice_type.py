@@ -47,7 +47,7 @@ class TestGIBInvoiceType(unittest.TestCase):
 			"company": "CADRO",
 			"customer": "CUST",
 			"net_total": 1000,
-			"grand_total": 1180,
+			"grand_total": 1110,
 			"total_taxes_and_charges": 180,
 			"is_tevkifat": 1,
 			"withholding_tax_base": 1000,
@@ -70,7 +70,7 @@ class TestGIBInvoiceType(unittest.TestCase):
 		self.assertIn("<cbc:ID>601</cbc:ID>", xml)
 		self.assertIn("<cbc:Name>STOPAJ</cbc:Name>", xml)
 		self.assertIn('<cbc:TaxInclusiveAmount currencyID="TRY">1180.00</cbc:TaxInclusiveAmount>', xml)
-		self.assertIn('<cbc:PayableAmount currencyID="TRY">1180.00</cbc:PayableAmount>', xml)
+		self.assertIn('<cbc:PayableAmount currencyID="TRY">1110.00</cbc:PayableAmount>', xml)
 
 	def test_tevkifat_adds_withholding_only_when_grand_total_is_net(self):
 		invoice = {
@@ -251,6 +251,7 @@ class TestGIBInvoiceType(unittest.TestCase):
 		self.assertIn('<cbc:AllowanceTotalAmount currencyID="TRY">10.00</cbc:AllowanceTotalAmount>', xml)
 		self.assertIn('<cbc:TaxExclusiveAmount currencyID="TRY">90.00</cbc:TaxExclusiveAmount>', xml)
 		self.assertIn('<cbc:TaxInclusiveAmount currencyID="TRY">106.20</cbc:TaxInclusiveAmount>', xml)
+		self.assertNotIn("<cac:AllowanceCharge>", xml)
 
 	def test_non_vat_charge_is_serialized_and_included_in_totals(self):
 		invoice = {
