@@ -237,7 +237,7 @@ class GIBEInvoiceAdapter(EInvoice):
 		# Parasal toplamlar
 		line_extension = self._line_extension_amount(invoice)
 		allowance_amount = self._allowance_amount(invoice, line_extension)
-		document_allowance = allowance_amount if not invoice.get("items") else 0.0
+		document_allowance = allowance_amount if self._uses_document_allowance(invoice) else 0.0
 		non_vat_charges = self._non_vat_charge_amount(invoice)
 		non_vat_allowances = self._non_vat_allowance_amount(invoice)
 		tax_exclusive = line_extension - document_allowance - non_vat_allowances + non_vat_charges
@@ -358,7 +358,7 @@ class GIBEInvoiceAdapter(EInvoice):
 	def _build_allowance_charge(self, invoice: dict, currency: str) -> str:
 		line_extension = self._line_extension_amount(invoice)
 		amount = self._allowance_amount(invoice, line_extension)
-		if invoice.get("items"):
+		if not self._uses_document_allowance(invoice):
 			return ""
 		if amount <= 0:
 			return ""
@@ -368,6 +368,12 @@ class GIBEInvoiceAdapter(EInvoice):
         <cbc:Amount currencyID="{currency}">{amount:.2f}</cbc:Amount>
 		<cbc:BaseAmount currencyID="{currency}">{base_amount:.2f}</cbc:BaseAmount>
     </cac:AllowanceCharge>"""
+
+	def _uses_document_allowance(self, invoice: dict) -> bool:
+		items = invoice.get("items") or []
+		if not items:
+			return True
+		return any(item.get("net_amount") is None for item in items)
 
 	def _build_non_vat_charges(self, invoice: dict, currency: str) -> str:
 		charges = []

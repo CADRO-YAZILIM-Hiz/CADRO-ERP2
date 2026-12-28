@@ -251,7 +251,16 @@ class TestGIBInvoiceType(unittest.TestCase):
 		self.assertIn('<cbc:AllowanceTotalAmount currencyID="TRY">10.00</cbc:AllowanceTotalAmount>', xml)
 		self.assertIn('<cbc:TaxExclusiveAmount currencyID="TRY">90.00</cbc:TaxExclusiveAmount>', xml)
 		self.assertIn('<cbc:TaxInclusiveAmount currencyID="TRY">106.20</cbc:TaxInclusiveAmount>', xml)
-		self.assertNotIn("<cac:AllowanceCharge>", xml)
+		self.assertIn("<cac:AllowanceCharge>", xml)
+
+	def test_discounted_net_item_does_not_emit_document_allowance(self):
+		invoice = {
+			"currency": "TRY",
+			"net_total": 90,
+			"discount_amount": 10,
+			"items": [{"amount": 90, "net_amount": 90}],
+		}
+		self.assertFalse(self.adapter._build_allowance_charge(invoice, "TRY"))
 
 	def test_non_vat_charge_is_serialized_and_included_in_totals(self):
 		invoice = {
