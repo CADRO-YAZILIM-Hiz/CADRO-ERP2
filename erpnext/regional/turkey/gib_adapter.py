@@ -180,8 +180,11 @@ class GIBEInvoiceAdapter(EInvoice):
 		# KDV toplamı: tevkifat/stopaj satırları brüt KDV toplamına dahil edilmez.
 		tax_total = self._gross_vat_amount(invoice)
 		other_tax_total = self._other_tax_amount(invoice)
+		other_tax_code = self._other_tax_code(invoice) if other_tax_total else ""
 
-		tax_total_xml = self._build_tax_total_xml(invoice, currency, tax_total, other_tax_total)
+		tax_total_xml = self._build_tax_total_xml(
+			invoice, currency, tax_total, other_tax_total, other_tax_code
+		)
 
 		if invoice_type == "ISTISNA":
 			if abs(tax_total) > 0.01:
@@ -219,7 +222,7 @@ class GIBEInvoiceAdapter(EInvoice):
 						f"""        <cac:TaxSubtotal>
 						<cbc:TaxableAmount currencyID="{currency}">{float(invoice.get("net_total") or 0):.2f}</cbc:TaxableAmount>
 						<cbc:TaxAmount currencyID="{currency}">{other_tax_total:.2f}</cbc:TaxAmount>
-						<cac:TaxCategory><cac:TaxScheme><cbc:ID>{self._other_tax_code(invoice)}</cbc:ID><cbc:Name>Other tax</cbc:Name><cbc:TaxTypeCode>{self._other_tax_code(invoice)}</cbc:TaxTypeCode></cac:TaxScheme></cac:TaxCategory>
+						<cac:TaxCategory><cac:TaxScheme><cbc:ID>{self._xml_escape(other_tax_code)}</cbc:ID><cbc:Name>Other tax</cbc:Name><cbc:TaxTypeCode>{self._xml_escape(other_tax_code)}</cbc:TaxTypeCode></cac:TaxScheme></cac:TaxCategory>
 				</cac:TaxSubtotal>
 		</cac:TaxTotal>""",
 					)
@@ -406,7 +409,7 @@ class GIBEInvoiceAdapter(EInvoice):
 		return "\n".join(charges)
 
 	def _build_tax_total_xml(
-		self, invoice: dict, currency: str, vat_amount: float, other_tax_amount: float
+		self, invoice: dict, currency: str, vat_amount: float, other_tax_amount: float, other_tax_code: str
 	) -> str:
 		subtotals = f"""        <cac:TaxSubtotal>
 			<cbc:TaxableAmount currencyID="{currency}">{float(invoice.get("net_total") or 0):.2f}</cbc:TaxableAmount>
@@ -418,7 +421,7 @@ class GIBEInvoiceAdapter(EInvoice):
 		<cac:TaxSubtotal>
 			<cbc:TaxableAmount currencyID="{currency}">{float(invoice.get("net_total") or 0):.2f}</cbc:TaxableAmount>
 			<cbc:TaxAmount currencyID="{currency}">{other_tax_amount:.2f}</cbc:TaxAmount>
-			<cac:TaxCategory><cac:TaxScheme><cbc:ID>OTHER</cbc:ID><cbc:Name>Other tax</cbc:Name><cbc:TaxTypeCode>OTHER</cbc:TaxTypeCode></cac:TaxScheme></cac:TaxCategory>
+			<cac:TaxCategory><cac:TaxScheme><cbc:ID>{self._xml_escape(other_tax_code)}</cbc:ID><cbc:Name>Other tax</cbc:Name><cbc:TaxTypeCode>{self._xml_escape(other_tax_code)}</cbc:TaxTypeCode></cac:TaxScheme></cac:TaxCategory>
 		</cac:TaxSubtotal>"""
 		return f"""    <cac:TaxTotal>
 		<cbc:TaxAmount currencyID="{currency}">{vat_amount + other_tax_amount:.2f}</cbc:TaxAmount>
@@ -452,6 +455,7 @@ class GIBEInvoiceAdapter(EInvoice):
 			self._preferred_amount(tax, "tax_amount_after_discount_amount", "tax_amount")
 			for tax in invoice.get("taxes") or []
 			if self._is_other_tax_row(tax)
+			and self._preferred_amount(tax, "tax_amount_after_discount_amount", "tax_amount") > 0
 			and self._preferred_amount(tax, "tax_amount_after_discount_amount", "tax_amount") > 0
 		)
 
