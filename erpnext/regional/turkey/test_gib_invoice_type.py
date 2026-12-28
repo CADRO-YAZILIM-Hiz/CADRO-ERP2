@@ -342,6 +342,11 @@ class TestGIBInvoiceType(unittest.TestCase):
 			xml = self.adapter._build_ubl_tr_invoice(invoice)
 		self.assertIn('<cbc:TaxInclusiveAmount currencyID="TRY">1180.00</cbc:TaxInclusiveAmount>', xml)
 
+	def test_no_items_ordinary_discount_keeps_discount_in_line_extension(self):
+		invoice = {"net_total": 90, "discount_amount": 10, "items": []}
+		self.assertEqual(self.adapter._line_extension_amount(invoice), 100)
+		self.assertEqual(self.adapter._allowance_amount(invoice, 100), 10)
+
 	def test_allowance_amount_precedes_base_amount(self):
 		xml = self.adapter._build_allowance_charge({"net_total": 90, "discount_amount": 10}, "TRY")
 		self.assertLess(xml.index("<cbc:Amount"), xml.index("<cbc:BaseAmount"))

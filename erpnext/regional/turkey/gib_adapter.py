@@ -411,7 +411,10 @@ class GIBEInvoiceAdapter(EInvoice):
 		items = invoice.get("items") or []
 		if items:
 			return sum(self._preferred_amount(item, "net_amount", "amount") for item in items)
-		return float(invoice.get("net_total") or 0)
+		line_extension = float(invoice.get("net_total") or 0)
+		if not invoice.get("is_cash_or_non_trade_discount"):
+			line_extension += float(invoice.get("discount_amount") or 0)
+		return line_extension
 
 	def _allowance_amount(self, invoice: dict, line_extension: float) -> float:
 		discount = float(invoice.get("discount_amount") or 0)
