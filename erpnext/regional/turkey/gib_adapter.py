@@ -198,7 +198,7 @@ class GIBEInvoiceAdapter(EInvoice):
 				)
 			if exemption_code:
 				tax_total_xml = f"""    <cac:TaxTotal>
-        <cbc:TaxAmount currencyID="{currency}">{tax_total:.2f}</cbc:TaxAmount>
+						<cbc:TaxAmount currencyID="{currency}">{tax_total + other_tax_total:.2f}</cbc:TaxAmount>
         <cac:TaxSubtotal>
             <cbc:TaxableAmount currencyID="{currency}">{float(invoice.get("net_total", 0)):.2f}</cbc:TaxableAmount>
             <cbc:TaxAmount currencyID="{currency}">{tax_total:.2f}</cbc:TaxAmount>
@@ -219,7 +219,7 @@ class GIBEInvoiceAdapter(EInvoice):
 						f"""        <cac:TaxSubtotal>
 						<cbc:TaxableAmount currencyID="{currency}">{float(invoice.get("net_total") or 0):.2f}</cbc:TaxableAmount>
 						<cbc:TaxAmount currencyID="{currency}">{other_tax_total:.2f}</cbc:TaxAmount>
-						<cac:TaxCategory><cac:TaxScheme><cbc:ID>OTHER</cbc:ID><cbc:Name>Other tax</cbc:Name><cbc:TaxTypeCode>OTHER</cbc:TaxTypeCode></cac:TaxScheme></cac:TaxCategory>
+						<cac:TaxCategory><cac:TaxScheme><cbc:ID>{self._other_tax_code(invoice)}</cbc:ID><cbc:Name>Other tax</cbc:Name><cbc:TaxTypeCode>{self._other_tax_code(invoice)}</cbc:TaxTypeCode></cac:TaxScheme></cac:TaxCategory>
 				</cac:TaxSubtotal>
 		</cac:TaxTotal>""",
 					)
@@ -454,6 +454,17 @@ class GIBEInvoiceAdapter(EInvoice):
 			if self._is_other_tax_row(tax)
 			and self._preferred_amount(tax, "tax_amount_after_discount_amount", "tax_amount") > 0
 		)
+
+	def _other_tax_code(self, invoice: dict) -> str:
+		codes = {
+			str(tax.get("tax_type_code") or tax.get("tax_type") or "").strip()
+			for tax in invoice.get("taxes") or []
+			if self._is_other_tax_row(tax)
+		}
+		codes.discard("")
+		if len(codes) != 1:
+			raise frappe.ValidationError(frappe._("Diğer vergi satırında geçerli tax type code gereklidir."))
+		return codes.pop()
 
 	def _line_extension_amount(self, invoice: dict) -> float:
 		items = invoice.get("items") or []

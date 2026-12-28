@@ -244,6 +244,8 @@ def build_einvoice_invoice_data(si) -> dict:
 				"account_head": getattr(tax, "account_head", None),
 				"description": getattr(tax, "description", None),
 				"is_tax_withholding_account": getattr(tax, "is_tax_withholding_account", 0),
+				"is_charge": getattr(tax, "is_charge", 0),
+				"tax_type_code": getattr(tax, "tax_type_code", None),
 			}
 			for tax in si.taxes
 			if tax.tax_amount != 0
