@@ -262,6 +262,18 @@ class TestGIBInvoiceType(unittest.TestCase):
 		}
 		self.assertFalse(self.adapter._build_allowance_charge(invoice, "TRY"))
 
+	def test_mixed_item_amount_representations_are_rejected(self):
+		invoice = {
+			"net_total": 180,
+			"discount_amount": 20,
+			"items": [
+				{"amount": 90, "net_amount": 90},
+				{"amount": 100},
+			],
+		}
+		with self.assertRaises(frappe.ValidationError):
+			self.adapter._line_extension_amount(invoice)
+
 	def test_non_vat_charge_is_serialized_and_included_in_totals(self):
 		invoice = {
 			"name": "SI-FREIGHT",

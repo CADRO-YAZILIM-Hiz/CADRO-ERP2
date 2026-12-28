@@ -419,6 +419,11 @@ class GIBEInvoiceAdapter(EInvoice):
 	def _line_extension_amount(self, invoice: dict) -> float:
 		items = invoice.get("items") or []
 		if items:
+			has_net_amount = [item.get("net_amount") is not None for item in items]
+			if any(has_net_amount) and not all(has_net_amount):
+				raise frappe.ValidationError(
+					frappe._("Fatura kalemlerinde net_amount alanı tutarlı olmalıdır.")
+				)
 			return sum(self._preferred_amount(item, "net_amount", "amount") for item in items)
 		line_extension = float(invoice.get("net_total") or 0)
 		if not invoice.get("is_cash_or_non_trade_discount"):
