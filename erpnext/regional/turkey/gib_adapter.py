@@ -239,7 +239,7 @@ class GIBEInvoiceAdapter(EInvoice):
 		allowance_amount = self._allowance_amount(invoice, line_extension)
 		non_vat_charges = self._non_vat_charge_amount(invoice)
 		non_vat_allowances = self._non_vat_allowance_amount(invoice)
-		tax_exclusive = line_extension - allowance_amount - non_vat_allowances + non_vat_charges
+		tax_exclusive = line_extension - non_vat_allowances + non_vat_charges
 		payable = float(invoice.get("grand_total", 0))
 		tax_inclusive = tax_exclusive + tax_total
 		total_allowance_amount = allowance_amount + non_vat_allowances
@@ -709,9 +709,9 @@ class GIBEInvoiceAdapter(EInvoice):
 
 	def _non_vat_charge_amount(self, invoice: dict) -> float:
 		return sum(
-			float(tax.get("tax_amount_after_discount_amount") or tax.get("tax_amount") or 0)
+			self._preferred_amount(tax, "tax_amount_after_discount_amount", "tax_amount")
 			for tax in invoice.get("taxes") or []
-			if float(tax.get("tax_amount_after_discount_amount") or tax.get("tax_amount") or 0) > 0
+			if self._preferred_amount(tax, "tax_amount_after_discount_amount", "tax_amount") > 0
 			if not self._is_vat_tax_row(tax) and not self._is_withholding_tax_row(tax)
 		)
 

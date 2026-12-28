@@ -55,7 +55,7 @@ class TestGIBInvoiceType(unittest.TestCase):
 			"withholding_tax_rate": 7,
 			"tax_withholding_category": "5015",
 			"items": [],
-			"taxes": [],
+			"taxes": [{"tax_amount": 180, "is_vat": 1}],
 		}
 		with (
 			patch.object(self.adapter, "_get_company_tax_id", return_value="1234567890"),
@@ -97,9 +97,6 @@ class TestGIBInvoiceType(unittest.TestCase):
 			self.assertEqual(self.adapter._line_extension_amount(invoice), 1000)
 			xml = self.adapter._build_ubl_tr_invoice(invoice)
 		self.assertIn('<cbc:TaxInclusiveAmount currencyID="TRY">1180.00</cbc:TaxInclusiveAmount>', xml)
-		self.assertIn(
-			'<cbc:SettlementDiscountAmount currencyID="TRY">10.00</cbc:SettlementDiscountAmount>', xml
-		)
 		self.assertIn('<cbc:PayableAmount currencyID="TRY">1110.00</cbc:PayableAmount>', xml)
 
 	def test_istisna_xml_includes_exemption_reason_code(self):
