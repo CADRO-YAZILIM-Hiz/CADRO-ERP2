@@ -417,6 +417,33 @@ class TestGIBInvoiceType(unittest.TestCase):
 			data = build_einvoice_invoice_data(si)
 		self.assertEqual(data["taxes"][0]["is_vat"], 0)
 
+	def test_standard_tax_rate_is_forwarded_when_tax_rate_is_missing(self):
+		class Meta:
+			@staticmethod
+			def has_field(field):
+				return False
+
+		tax = SimpleNamespace(tax_amount=50, rate=10, tax_amount_after_discount_amount=50)
+		si = SimpleNamespace(
+			name="SI-RATE",
+			posting_date="2026-12-25",
+			currency="TRY",
+			company="CADRO",
+			customer="Customer",
+			customer_name="Customer Name",
+			net_total=100,
+			grand_total=150,
+			total_taxes_and_charges=50,
+			is_return=0,
+			items=[],
+			taxes=[tax],
+			meta=Meta(),
+			get=lambda field: None,
+		)
+		with patch.object(frappe.db, "get_value", side_effect=["1234567890", "9876543210"]):
+			data = build_einvoice_invoice_data(si)
+		self.assertEqual(data["taxes"][0]["tax_rate"], 10)
+
 	def test_gross_vat_does_not_use_company_currency_base_amount(self):
 		invoice = {
 			"total_taxes_and_charges": 0,
@@ -432,7 +459,7 @@ class TestGIBInvoiceType(unittest.TestCase):
 			"company": "CADRO",
 			"customer": "CUST",
 			"net_total": 1000,
-			"grand_total": 1180,
+			"grand_total": 1110,
 			"total_taxes_and_charges": 250,
 			"is_tevkifat": 1,
 			"withholding_tax_base": 1000,
@@ -451,6 +478,7 @@ class TestGIBInvoiceType(unittest.TestCase):
 		):
 			xml = self.adapter._build_ubl_tr_invoice(invoice)
 		self.assertIn('<cbc:TaxAmount currencyID="TRY">180.00</cbc:TaxAmount>', xml)
+		self.assertIn('<cbc:PayableAmount currencyID="TRY">1110.00</cbc:PayableAmount>', xml)
 
 	def test_tevkifat_xml_uses_discount_adjusted_vat_amount(self):
 		invoice = {

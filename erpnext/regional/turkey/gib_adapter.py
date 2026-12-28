@@ -179,6 +179,7 @@ class GIBEInvoiceAdapter(EInvoice):
 
 		# KDV toplamı: tevkifat/stopaj satırları brüt KDV toplamına dahil edilmez.
 		tax_total = self._gross_vat_amount(invoice)
+		other_tax_total = self._other_tax_amount(invoice)
 
 		tax_total_xml = f"""    <cac:TaxTotal>
         <cbc:TaxAmount currencyID="{currency}">{tax_total:.2f}</cbc:TaxAmount>
@@ -242,7 +243,7 @@ class GIBEInvoiceAdapter(EInvoice):
 		non_vat_allowances = self._non_vat_allowance_amount(invoice)
 		tax_exclusive = line_extension - document_allowance - non_vat_allowances + non_vat_charges
 		payable = float(invoice.get("grand_total", 0))
-		tax_inclusive = tax_exclusive + tax_total
+		tax_inclusive = tax_exclusive + tax_total + other_tax_total
 		total_allowance_amount = document_allowance + non_vat_allowances
 		allowance_total_xml = (
 			f'<cbc:AllowanceTotalAmount currencyID="{currency}">{total_allowance_amount:.2f}</cbc:AllowanceTotalAmount>'
@@ -256,7 +257,7 @@ class GIBEInvoiceAdapter(EInvoice):
 		)
 		if invoice_type == "TEVKIFAT":
 			withholding_amount = float(invoice.get("withholding_tax_amount") or 0)
-			gross_from_components = tax_exclusive + tax_total
+			gross_from_components = tax_exclusive + tax_total + other_tax_total
 			settlement_discount = (
 				float(invoice.get("discount_amount") or 0)
 				if invoice.get("is_cash_or_non_trade_discount")
@@ -378,9 +379,9 @@ class GIBEInvoiceAdapter(EInvoice):
 	def _build_non_vat_charges(self, invoice: dict, currency: str) -> str:
 		charges = []
 		for tax in invoice.get("taxes") or []:
-			if not self._is_document_charge_row(tax):
-				continue
 			amount = self._preferred_amount(tax, "tax_amount_after_discount_amount", "tax_amount")
+			if not self._is_document_charge_row(tax) and amount >= 0:
+				continue
 			if amount == 0:
 				continue
 			charge_indicator = "true" if amount > 0 else "false"
@@ -414,6 +415,13 @@ class GIBEInvoiceAdapter(EInvoice):
 				and not self._is_vat_tax_row(tax)
 				and not self._is_withholding_tax_row(tax)
 			)
+		)
+
+	def _other_tax_amount(self, invoice: dict) -> float:
+		return sum(
+			self._preferred_amount(tax, "tax_amount_after_discount_amount", "tax_amount")
+			for tax in invoice.get("taxes") or []
+			if self._is_other_tax_row(tax)
 		)
 
 	def _line_extension_amount(self, invoice: dict) -> float:
@@ -731,6 +739,13 @@ class GIBEInvoiceAdapter(EInvoice):
 			tax.get("is_charge")
 			or tax.get("charge_type") == "Actual"
 			or any(marker in text for marker in ("freight", "navlun", "shipping", "insurance", "sigorta"))
+		)
+
+	def _is_other_tax_row(self, tax: dict) -> bool:
+		return (
+			not self._is_vat_tax_row(tax)
+			and not self._is_withholding_tax_row(tax)
+			and not self._is_document_charge_row(tax)
 		)
 
 	def _non_vat_charge_amount(self, invoice: dict) -> float:
