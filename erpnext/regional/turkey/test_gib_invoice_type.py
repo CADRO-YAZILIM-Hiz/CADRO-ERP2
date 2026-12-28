@@ -329,7 +329,7 @@ class TestGIBInvoiceType(unittest.TestCase):
 			"items": [],
 			"taxes": [
 				{"tax_amount": 180, "is_vat": 1},
-				{"tax_amount": 50, "account_head": "ÖTV - C"},
+				{"tax_amount": 50, "tax_type_code": "9015", "account_head": "ÖTV - C"},
 				{"tax_amount": 0, "charge_type": "Actual", "account_head": "Freight - C"},
 			],
 		}
@@ -339,6 +339,30 @@ class TestGIBInvoiceType(unittest.TestCase):
 		):
 			xml = self.adapter._build_ubl_tr_invoice(invoice)
 		self.assertIn('<cbc:TaxAmount currencyID="TRY">230.00</cbc:TaxAmount>', xml)
+
+	def test_other_tax_requires_supported_positive_code(self):
+		with self.assertRaises(frappe.ValidationError):
+			self.adapter._other_tax_code({"taxes": [{"tax_amount": 50, "account_head": "ÖTV - C"}]})
+		with self.assertRaises(frappe.ValidationError):
+			self.adapter._other_tax_code(
+				{
+					"taxes": [
+						{"tax_amount": 50, "tax_type_code": "9015"},
+						{"tax_amount": 20, "tax_type_code": "9020"},
+					]
+				}
+			)
+		self.assertEqual(
+			self.adapter._other_tax_code(
+				{
+					"taxes": [
+						{"tax_amount": 50, "tax_type_code": "9015"},
+						{"tax_amount": -20, "tax_type_code": "<bad>"},
+					]
+				}
+			),
+			"9015",
+		)
 
 	def test_allowance_charge_is_before_tax_total(self):
 		invoice = {"currency": "TRY", "net_total": 90, "discount_amount": 10, "items": []}

@@ -456,7 +456,6 @@ class GIBEInvoiceAdapter(EInvoice):
 			for tax in invoice.get("taxes") or []
 			if self._is_other_tax_row(tax)
 			and self._preferred_amount(tax, "tax_amount_after_discount_amount", "tax_amount") > 0
-			and self._preferred_amount(tax, "tax_amount_after_discount_amount", "tax_amount") > 0
 		)
 
 	def _other_tax_code(self, invoice: dict) -> str:
@@ -464,9 +463,9 @@ class GIBEInvoiceAdapter(EInvoice):
 			str(tax.get("tax_type_code") or tax.get("tax_type") or "").strip()
 			for tax in invoice.get("taxes") or []
 			if self._is_other_tax_row(tax)
+			and self._preferred_amount(tax, "tax_amount_after_discount_amount", "tax_amount") > 0
 		}
-		codes.discard("")
-		if len(codes) != 1:
+		if len(codes) != 1 or not all(code.isdigit() and len(code) in (3, 4) for code in codes):
 			raise frappe.ValidationError(frappe._("Diğer vergi satırında geçerli tax type code gereklidir."))
 		return codes.pop()
 
