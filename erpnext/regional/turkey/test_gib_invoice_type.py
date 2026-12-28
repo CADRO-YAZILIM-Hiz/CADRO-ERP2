@@ -363,6 +363,10 @@ class TestGIBInvoiceType(unittest.TestCase):
 			),
 			"9015",
 		)
+		with self.assertRaises(frappe.ValidationError):
+			self.adapter._other_tax_code({"taxes": [{"tax_amount": 50, "tax_type_code": "9999"}]})
+		with self.assertRaises(frappe.ValidationError):
+			self.adapter._other_tax_code({"taxes": [{"tax_amount": 50, "tax_type_code": "９０１５"}]})
 
 	def test_allowance_charge_is_before_tax_total(self):
 		invoice = {"currency": "TRY", "net_total": 90, "discount_amount": 10, "items": []}

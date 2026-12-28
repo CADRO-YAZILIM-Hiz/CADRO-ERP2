@@ -54,6 +54,9 @@ GIB_MAX_RETRIES = 3
 # Yeniden deneme bekleme (saniye)
 GIB_RETRY_DELAY = 2
 
+# GİB tax type codes currently supported by this adapter for non-VAT taxes.
+SUPPORTED_OTHER_TAX_CODES = frozenset({"9015"})
+
 # GİB web servis uç noktaları
 GIB_TEST_BASE = "https://efaturatest.efatura.gov.tr/EFatura/WS/"
 GIB_PROD_BASE = "https://efatura.efatura.gov.tr/EFatura/WS/"
@@ -465,7 +468,7 @@ class GIBEInvoiceAdapter(EInvoice):
 			if self._is_other_tax_row(tax)
 			and self._preferred_amount(tax, "tax_amount_after_discount_amount", "tax_amount") > 0
 		}
-		if len(codes) != 1 or not all(code.isdigit() and len(code) in (3, 4) for code in codes):
+		if len(codes) != 1 or not codes.issubset(SUPPORTED_OTHER_TAX_CODES):
 			raise frappe.ValidationError(frappe._("Diğer vergi satırında geçerli tax type code gereklidir."))
 		return codes.pop()
 
