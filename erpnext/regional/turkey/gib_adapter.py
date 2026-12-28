@@ -213,6 +213,16 @@ class GIBEInvoiceAdapter(EInvoice):
             </cac:TaxCategory>
         </cac:TaxSubtotal>
     </cac:TaxTotal>"""
+				if other_tax_total:
+					tax_total_xml = tax_total_xml.replace(
+						"    </cac:TaxTotal>",
+						f"""        <cac:TaxSubtotal>
+						<cbc:TaxableAmount currencyID="{currency}">{float(invoice.get("net_total") or 0):.2f}</cbc:TaxableAmount>
+						<cbc:TaxAmount currencyID="{currency}">{other_tax_total:.2f}</cbc:TaxAmount>
+						<cac:TaxCategory><cac:TaxScheme><cbc:ID>OTHER</cbc:ID><cbc:Name>Other tax</cbc:Name><cbc:TaxTypeCode>OTHER</cbc:TaxTypeCode></cac:TaxScheme></cac:TaxCategory>
+				</cac:TaxSubtotal>
+		</cac:TaxTotal>""",
+					)
 
 		withholding_xml = ""
 		if invoice_type == "TEVKIFAT":
@@ -401,14 +411,14 @@ class GIBEInvoiceAdapter(EInvoice):
 		subtotals = f"""        <cac:TaxSubtotal>
 			<cbc:TaxableAmount currencyID="{currency}">{float(invoice.get("net_total") or 0):.2f}</cbc:TaxableAmount>
 			<cbc:TaxAmount currencyID="{currency}">{vat_amount:.2f}</cbc:TaxAmount>
-			<cac:TaxCategory><cac:TaxScheme><cbc:ID>0015</cbc:ID><cbc:Name>KDV</cbc:Name></cac:TaxScheme></cac:TaxCategory>
+			<cac:TaxCategory><cac:TaxScheme><cbc:ID>0015</cbc:ID><cbc:Name>KDV</cbc:Name><cbc:TaxTypeCode>0015</cbc:TaxTypeCode></cac:TaxScheme></cac:TaxCategory>
 		</cac:TaxSubtotal>"""
 		if other_tax_amount:
 			subtotals += f"""
 		<cac:TaxSubtotal>
 			<cbc:TaxableAmount currencyID="{currency}">{float(invoice.get("net_total") or 0):.2f}</cbc:TaxableAmount>
 			<cbc:TaxAmount currencyID="{currency}">{other_tax_amount:.2f}</cbc:TaxAmount>
-			<cac:TaxCategory><cac:TaxScheme><cbc:ID>OTHER</cbc:ID><cbc:Name>Other tax</cbc:Name></cac:TaxScheme></cac:TaxCategory>
+			<cac:TaxCategory><cac:TaxScheme><cbc:ID>OTHER</cbc:ID><cbc:Name>Other tax</cbc:Name><cbc:TaxTypeCode>OTHER</cbc:TaxTypeCode></cac:TaxScheme></cac:TaxCategory>
 		</cac:TaxSubtotal>"""
 		return f"""    <cac:TaxTotal>
 		<cbc:TaxAmount currencyID="{currency}">{vat_amount + other_tax_amount:.2f}</cbc:TaxAmount>
@@ -756,10 +766,8 @@ class GIBEInvoiceAdapter(EInvoice):
 		text = " ".join(
 			str(tax.get(field) or "") for field in ("account_head", "tax_type", "description", "category")
 		).lower()
-		return (
-			tax.get("is_charge")
-			or tax.get("charge_type") == "Actual"
-			or any(marker in text for marker in ("freight", "navlun", "shipping", "insurance", "sigorta"))
+		return tax.get("is_charge") or any(
+			marker in text for marker in ("freight", "navlun", "shipping", "insurance", "sigorta")
 		)
 
 	def _is_other_tax_row(self, tax: dict) -> bool:
