@@ -230,6 +230,7 @@ def build_einvoice_invoice_data(si) -> dict:
 				"amount": item.amount,
 				"net_amount": getattr(item, "net_amount", None),
 				"net_rate": getattr(item, "net_rate", None),
+				"item_tax_rate": getattr(item, "item_tax_rate", None),
 			}
 			for item in si.items
 		],
@@ -253,6 +254,29 @@ def build_einvoice_invoice_data(si) -> dict:
 		if hasattr(si, "taxes")
 		else [],
 	}
+	if si.meta.has_field("is_vat"):
+		for row in data["taxes"]:
+			row["is_vat"] = int(bool(row["is_vat"]))
+	else:
+		account_heads = [row.get("account_head") for row in data["taxes"] if row.get("account_head")]
+		vat_accounts = (
+			{
+				account.name
+				for account_number in ("191", "391")
+				for account in frappe.get_all(
+					"Account",
+					filters={
+						"company": si.company,
+						"name": ["in", account_heads],
+						"account_number": ["like", f"{account_number}%"],
+					},
+				)
+			}
+			if account_heads
+			else set()
+		)
+		for row in data["taxes"]:
+			row["is_vat"] = int(row.get("account_head") in vat_accounts)
 	for field in (
 		"gib_invoice_type",
 		"invoice_type_code",

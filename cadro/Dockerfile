@@ -13,6 +13,7 @@ ENV FRAPPE_BENCH_PATH=${FRAPPE_BENCH_PATH}
 
 # System packages (mariadb-client provides the 'mariadb' CLI binary needed for site creation).
 # `upgrade` pulls the security fixes Debian published after the pinned base image was built.
+# Redis runs in its own Compose service; the bench image only needs the CLI healthcheck.
 RUN apt-get update && apt-get upgrade -y --no-install-recommends && apt-get install -y --no-install-recommends \
     git curl build-essential libmariadb-dev libcups2-dev pkgconf \
     redis-tools libssl-dev gnupg ca-certificates \
