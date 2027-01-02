@@ -230,6 +230,7 @@ def build_einvoice_invoice_data(si) -> dict:
 				"amount": item.amount,
 				"net_amount": getattr(item, "net_amount", None),
 				"net_rate": getattr(item, "net_rate", None),
+				"item_tax_rate": getattr(item, "item_tax_rate", None),
 			}
 			for item in si.items
 		],
@@ -253,6 +254,33 @@ def build_einvoice_invoice_data(si) -> dict:
 		if hasattr(si, "taxes")
 		else [],
 	}
+	# is_vat belongs to the tax row, not the Sales Invoice. Preserve both
+	# explicit 0 and 1 values: only missing markers need Account chart inference.
+	account_heads = [
+		row["account_head"] for row in data["taxes"] if row.get("is_vat") is None and row.get("account_head")
+	]
+	accounts = (
+		{
+			account.name: account
+			for account in frappe.get_all(
+				"Account",
+				filters={
+					"company": si.company,
+					"name": ["in", account_heads],
+					"account_type": "Tax",
+				},
+				fields=["name", "account_number", "account_type"],
+			)
+		}
+		if account_heads
+		else {}
+	)
+	for row in data["taxes"]:
+		account = accounts.get(row.get("account_head"))
+		account_number = (account.account_number if account else None) or ""
+		if row.get("is_vat") is None and account_number:
+			row["is_vat"] = int(account_number.startswith(("190", "191", "192", "390", "391", "392")))
+
 	for field in (
 		"gib_invoice_type",
 		"invoice_type_code",
