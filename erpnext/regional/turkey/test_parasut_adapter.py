@@ -357,12 +357,17 @@ class TestParasutBuildPayload(unittest.TestCase):
 			meta=SimpleNamespace(has_field=lambda field: False),
 		)
 
-		def mock_get_all(doctype, filters):
+		def mock_get_all(doctype, filters, *, fields):
 			self.assertEqual(doctype, "Account")
 			self.assertEqual(filters["company"], "CADRO")
 			self.assertEqual(filters["name"], ["in", ["KDV - CADRO", "OTV - CADRO"]])
-			number = filters["account_number"][1]
-			return [SimpleNamespace(name="KDV - CADRO")] if number.startswith("391") else []
+			self.assertNotIn("account_number", filters)
+			self.assertEqual(filters["account_type"], "Tax")
+			self.assertEqual(fields, ["name", "account_number", "account_type"])
+			return [
+				SimpleNamespace(name="KDV - CADRO", account_number="391.01.04", account_type="Tax"),
+				SimpleNamespace(name="OTV - CADRO", account_number="360", account_type="Tax"),
+			]
 
 		with (
 			patch.object(frappe.db, "get_value", side_effect=["1", "2"]),
@@ -371,6 +376,48 @@ class TestParasutBuildPayload(unittest.TestCase):
 			data = build_einvoice_invoice_data(si)
 		self.assertEqual([row["is_vat"] for row in data["taxes"]], [1, 0])
 		self.assertEqual([row["tax_rate"] for row in data["taxes"]], [20, 10])
+
+	def test_builder_preserves_explicit_vat_without_account_lookup(self):
+		si = SimpleNamespace(
+			name="SI-EXPLICIT-VAT",
+			posting_date="2026-12-25",
+			currency="TRY",
+			company="CADRO",
+			customer="Customer",
+			customer_name="Customer",
+			net_total=10,
+			grand_total=12,
+			total_taxes_and_charges=2,
+			is_return=0,
+			items=[],
+			taxes=[SimpleNamespace(tax_rate=20, tax_amount=2, is_vat=1)],
+			meta=SimpleNamespace(has_field=lambda field: False),
+		)
+		with (
+			patch.object(frappe.db, "get_value", side_effect=["1", "2"]),
+			patch.object(frappe, "get_all", return_value=[]) as get_all,
+		):
+			data = build_einvoice_invoice_data(si)
+		self.assertEqual(data["taxes"][0]["is_vat"], 1)
+		get_all.assert_not_called()
+
+	def test_unknown_tax_account_never_silently_defaults_to_zero(self):
+		invoice = {
+			**SAMPLE_INVOICE,
+			"items": [{"item_name": "A", "qty": 1, "rate": 10, "amount": 10, "item_tax_rate": "{}"}],
+			"taxes": [
+				{
+					"account_head": "Numarasız KDV",
+					"charge_type": "On Net Total",
+					"is_vat": None,
+					"tax_rate": 20,
+					"tax_amount": 2,
+				},
+			],
+		}
+		with self.assertRaises(frappe.ValidationError) as context:
+			ParasutEInvoiceAdapter(api_key="test-key")._build_einvoice_payload(invoice)
+		self.assertIn("KDV sınıflandırılamayan", str(context.exception))
 
 	def test_compound_item_tax_mapping_is_rejected(self):
 		invoice = {
@@ -495,7 +542,7 @@ class TestParasutBuildPayload(unittest.TestCase):
 		payload = ParasutEInvoiceAdapter(api_key="test-key")._build_einvoice_payload(invoice)
 		self.assertEqual(payload["data"]["attributes"]["items"][0]["tax_rate"], 10.0)
 
-	def test_missing_is_vat_on_non_vat_row_is_excluded(self):
+	def test_missing_is_vat_is_rejected_instead_of_assumed_non_vat(self):
 		invoice = {
 			**SAMPLE_INVOICE,
 			"items": [{"item_name": "A", "qty": 1, "rate": 10, "amount": 10}],
@@ -516,8 +563,9 @@ class TestParasutBuildPayload(unittest.TestCase):
 				},
 			],
 		}
-		payload = ParasutEInvoiceAdapter(api_key="test-key")._build_einvoice_payload(invoice)
-		self.assertEqual(payload["data"]["attributes"]["items"][0]["tax_rate"], 20.0)
+		with self.assertRaises(frappe.ValidationError) as context:
+			ParasutEInvoiceAdapter(api_key="test-key")._build_einvoice_payload(invoice)
+		self.assertIn("KDV sınıflandırılamayan", str(context.exception))
 
 	def test_withholding_rate_does_not_make_invoice_vat_ambiguous(self):
 		invoice = {
@@ -588,15 +636,19 @@ class TestParasutSend(unittest.TestCase):
 		self.assertEqual(cid, "einv-12345")
 
 	@patch("urllib.request.urlopen")
-	def test_send_handles_missing_data_id(self, mock_urlopen):
+	@patch("erpnext.regional.turkey.parasut_adapter.logger.error")
+	def test_send_handles_missing_data_id(self, log_error, mock_urlopen):
 		mock_response = MagicMock()
-		mock_response.read.return_value = json.dumps({"meta": {"status": "ok"}}).encode()
+		mock_response.read.return_value = json.dumps({"secret": "secret-parasut-token"}).encode()
 		mock_urlopen.return_value.__enter__.return_value = mock_response
 
-		adapter = ParasutEInvoiceAdapter(api_key="test-key")
-		cid = adapter.send(SAMPLE_INVOICE)
+		adapter = ParasutEInvoiceAdapter(api_key="secret-parasut-token")
+		with self.assertRaises(RuntimeError) as context:
+			adapter.send(SAMPLE_INVOICE)
 
-		self.assertTrue(cid.startswith("PARASUT-"))
+		self.assertEqual(str(context.exception), "Parasut response did not contain data.id")
+		self.assertNotIn("secret-parasut-token", "".join(traceback.format_exception(context.exception)))
+		log_error.assert_called_once_with("Parasut response did not contain a provider ID")
 
 	@patch("urllib.request.urlopen")
 	def test_send_retries_on_timeout(self, mock_urlopen):

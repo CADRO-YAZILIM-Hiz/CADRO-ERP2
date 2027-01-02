@@ -101,16 +101,12 @@ class ParasutEInvoiceAdapter(EInvoice):
 		response = self._request("POST", endpoint, json_data=payload, retry=False)
 
 		parasut_id = response.get("data", {}).get("id", "")
-		if parasut_id:
-			logger.info(
-				"Parasut e-invoice created: parasut_id=%s correlation_id=%s", parasut_id, correlation_id
-			)
-		else:
-			logger.warning("Parasut response missing data.id: %s", response)
+		if not parasut_id:
+			logger.error("Parasut response did not contain a provider ID")
+			raise RuntimeError("Parasut response did not contain data.id")
 
-		# Store the Parasut ID in the correlation mapping for status polling.
-		# For now, we use our own correlation_id; the Parasut ID is logged.
-		return parasut_id or correlation_id
+		logger.info("Parasut e-invoice created: parasut_id=%s correlation_id=%s", parasut_id, correlation_id)
+		return parasut_id
 
 	def cancel(self, correlation_id: str) -> str:
 		"""Request cancellation of a previously accepted e-invoice.
@@ -336,6 +332,17 @@ class ParasutEInvoiceAdapter(EInvoice):
 
 	@classmethod
 	def _resolve_invoice_tax_rate(cls, invoice_doc: dict[str, Any]) -> float:
+		if any(
+			row.get("is_vat") is None
+			and not row.get("is_tax_withholding_account")
+			and row.get("charge_type") not in ("Actual", "On Item Quantity")
+			for row in invoice_doc.get("taxes") or []
+		):
+			raise frappe.ValidationError(
+				frappe._(
+					"KDV sınıflandırılamayan vergi hesabı var. Account hesap numarası veya is_vat belirtilmelidir."
+				)
+			)
 		rates = cls._get_invoice_tax_rates(invoice_doc)
 		if len(rates) > 1:
 			raise frappe.ValidationError(frappe._("Birden fazla KDV oranı için item tax mapping gereklidir."))
