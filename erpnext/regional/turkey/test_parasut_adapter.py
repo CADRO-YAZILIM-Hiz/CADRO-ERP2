@@ -401,6 +401,30 @@ class TestParasutBuildPayload(unittest.TestCase):
 		self.assertEqual(data["taxes"][0]["is_vat"], 1)
 		get_all.assert_not_called()
 
+	def test_builder_preserves_explicit_non_vat_on_vat_root_account(self):
+		si = SimpleNamespace(
+			name="SI-EXPLICIT-NON-VAT",
+			posting_date="2026-12-25",
+			currency="TRY",
+			company="CADRO",
+			customer="Customer",
+			customer_name="Customer",
+			net_total=10,
+			grand_total=11,
+			total_taxes_and_charges=1,
+			is_return=0,
+			items=[],
+			taxes=[SimpleNamespace(tax_rate=10, tax_amount=1, is_vat=0, account_head="391 - Charge")],
+			meta=SimpleNamespace(has_field=lambda field: False),
+		)
+		with (
+			patch.object(frappe.db, "get_value", side_effect=["1", "2"]),
+			patch.object(frappe, "get_all", return_value=[]) as get_all,
+		):
+			data = build_einvoice_invoice_data(si)
+		self.assertEqual(data["taxes"][0]["is_vat"], 0)
+		get_all.assert_not_called()
+
 	def test_unknown_tax_account_never_silently_defaults_to_zero(self):
 		invoice = {
 			**SAMPLE_INVOICE,

@@ -254,10 +254,10 @@ def build_einvoice_invoice_data(si) -> dict:
 		if hasattr(si, "taxes")
 		else [],
 	}
-	# is_vat belongs to the tax row, not the Sales Invoice. Preserve explicit
-	# metadata and use the Account chart only for rows that still need it.
+	# is_vat belongs to the tax row, not the Sales Invoice. Preserve both
+	# explicit 0 and 1 values: only missing markers need Account chart inference.
 	account_heads = [
-		row["account_head"] for row in data["taxes"] if row.get("is_vat") != 1 and row.get("account_head")
+		row["account_head"] for row in data["taxes"] if row.get("is_vat") is None and row.get("account_head")
 	]
 	accounts = (
 		{
@@ -277,7 +277,7 @@ def build_einvoice_invoice_data(si) -> dict:
 	)
 	for row in data["taxes"]:
 		account = accounts.get(row.get("account_head"))
-		if row.get("is_vat") != 1 and account:
+		if row.get("is_vat") is None and account:
 			account_number = account.account_number or ""
 			row["is_vat"] = int(account_number.startswith(("190", "191", "192", "390", "391", "392")))
 
