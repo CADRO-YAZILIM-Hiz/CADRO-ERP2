@@ -517,7 +517,7 @@ class TestParasutBuildPayload(unittest.TestCase):
 		payload = ParasutEInvoiceAdapter(api_key="test-key")._build_einvoice_payload(invoice)
 		self.assertEqual(payload["data"]["attributes"]["items"][0]["tax_rate"], 20.0)
 
-	def test_not_applicable_vat_falls_back_to_invoice_vat(self):
+	def test_not_applicable_vat_uses_other_applicable_vat_account(self):
 		invoice = {
 			**SAMPLE_INVOICE,
 			"items": [
@@ -526,30 +526,18 @@ class TestParasutBuildPayload(unittest.TestCase):
 					"qty": 1,
 					"rate": 10,
 					"amount": 10,
-					"item_tax_rate": '{"KDV": "N/A", "OTV": 10}',
+					"item_tax_rate": '{"KDV20": "N/A", "KDV10": 10}',
 				}
 			],
 			"taxes": [
-				{
-					"account_head": "KDV",
-					"charge_type": "On Net Total",
-					"is_vat": 1,
-					"tax_rate": 20,
-					"tax_amount": 2,
-				},
-				{
-					"account_head": "OTV",
-					"charge_type": "On Net Total",
-					"is_vat": None,
-					"tax_rate": 10,
-					"tax_amount": 1,
-				},
+				{"account_head": "KDV20", "is_vat": 1, "tax_rate": 20, "tax_amount": 2},
+				{"account_head": "KDV10", "is_vat": 1, "tax_rate": 10, "tax_amount": 1},
 			],
 		}
 		payload = ParasutEInvoiceAdapter(api_key="test-key")._build_einvoice_payload(invoice)
-		self.assertEqual(payload["data"]["attributes"]["items"][0]["tax_rate"], 20.0)
+		self.assertEqual(payload["data"]["attributes"]["items"][0]["tax_rate"], 10.0)
 
-	def test_not_applicable_single_vat_account_uses_its_invoice_rate(self):
+	def test_not_applicable_only_vat_account_emits_zero_rate(self):
 		invoice = {
 			**SAMPLE_INVOICE,
 			"items": [
@@ -558,7 +546,28 @@ class TestParasutBuildPayload(unittest.TestCase):
 			"taxes": [{"account_head": "KDV", "is_vat": 1, "tax_rate": 20, "tax_amount": 2}],
 		}
 		payload = ParasutEInvoiceAdapter(api_key="test-key")._build_einvoice_payload(invoice)
-		self.assertEqual(payload["data"]["attributes"]["items"][0]["tax_rate"], 20.0)
+		self.assertEqual(payload["data"]["attributes"]["items"][0]["tax_rate"], 0.0)
+
+	def test_known_non_vat_only_mapping_emits_zero_rate(self):
+		invoice = {
+			**SAMPLE_INVOICE,
+			"items": [{"item_name": "A", "qty": 1, "rate": 10, "amount": 10, "item_tax_rate": '{"OTV": 10}'}],
+			"taxes": [{"account_head": "OTV", "is_vat": 0, "tax_rate": 10, "tax_amount": 1}],
+		}
+		payload = ParasutEInvoiceAdapter(api_key="test-key")._build_einvoice_payload(invoice)
+		self.assertEqual(payload["data"]["attributes"]["items"][0]["tax_rate"], 0.0)
+
+	def test_single_legacy_mapping_does_not_evaluate_ambiguous_fallback(self):
+		invoice = {
+			**SAMPLE_INVOICE,
+			"items": [{"item_name": "A", "qty": 1, "rate": 10, "amount": 10, "item_tax_rate": '{"VAT": 10}'}],
+			"taxes": [{"is_vat": 1, "tax_rate": 20}, {"is_vat": 1, "tax_rate": 10}],
+		}
+		adapter = ParasutEInvoiceAdapter(api_key="test-key")
+		with patch.object(adapter, "_resolve_invoice_tax_rate") as resolve_invoice_tax_rate:
+			payload = adapter._build_einvoice_payload(invoice)
+		self.assertEqual(payload["data"]["attributes"]["items"][0]["tax_rate"], 10.0)
+		resolve_invoice_tax_rate.assert_not_called()
 
 	def test_non_vat_not_applicable_value_does_not_change_vat_override(self):
 		invoice = {

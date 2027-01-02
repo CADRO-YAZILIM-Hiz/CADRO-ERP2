@@ -257,25 +257,51 @@ class ParasutEInvoiceAdapter(EInvoice):
 			]
 			matched_accounts = sorted(vat_accounts.intersection(raw_value))
 			invoice_rates_by_account = {row["account_head"]: row["tax_rate"] for row in vat_matching}
-			# N/A is not a rate: use its invoice account's VAT rate, rather than
-			# mixing unrelated numeric tax/charge mappings into that result.
-			not_applicable_accounts = [account for account in matched_accounts if raw_value[account] == "N/A"]
-			if not_applicable_accounts:
-				matched_accounts = not_applicable_accounts
-			elif len(vat_matching) == 1:
+			# N/A means not applicable in ERPNext: it contributes no tax and must
+			# not be converted into the invoice VAT rate.
+			matched_accounts = [account for account in matched_accounts if raw_value[account] != "N/A"]
+			if not matched_accounts and any(
+				raw_value[account] == "N/A" for account in vat_accounts.intersection(raw_value)
+			):
 				matched_accounts = [
-					account for account in matched_accounts if account == vat_matching[0]["account_head"]
+					account for account in vat_accounts.intersection(raw_value) if raw_value[account] != "N/A"
 				]
-			if not vat_accounts and not matched_accounts:
+				if not matched_accounts:
+					return 0.0
+			if not matched_accounts:
+				known_non_vat = {
+					row.get("account_head")
+					for row in invoice_doc.get("taxes") or []
+					if row.get("is_vat") == 0
+					and not row.get("is_tax_withholding_account")
+					and row.get("charge_type") not in ("Actual", "On Item Quantity")
+				}
+				if set(raw_value).issubset(known_non_vat):
+					return 0.0
+			if not matched_accounts and vat_accounts:
+				return get_fallback()
+			if not matched_accounts:
 				if len(raw_value) > 1:
 					raise frappe.ValidationError(
 						frappe._("KDV hesabı bilgisi olmadan çok hesaplı item tax mapping çözümlenemez.")
 					)
 				if raw_value:
-					return cls._normalize_item_tax_rate(next(iter(raw_value.values())), get_fallback())
+					value = next(iter(raw_value.values()))
+					if value == "N/A":
+						return 0.0
+					if value is None:
+						return get_fallback()
+					if isinstance(value, int | float):
+						return float(value)
+					rate = cls._normalize_item_tax_rate(value, None)
+					if isinstance(rate, int | float):
+						return rate
+					return get_fallback()
 				continue
-			if not matched_accounts:
-				return get_fallback()
+			elif len(vat_matching) == 1:
+				matched_accounts = [
+					account for account in matched_accounts if account == vat_matching[0]["account_head"]
+				]
 			resolved_rates = set()
 			for account in matched_accounts:
 				fallback = (
