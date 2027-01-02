@@ -277,8 +277,8 @@ def build_einvoice_invoice_data(si) -> dict:
 	)
 	for row in data["taxes"]:
 		account = accounts.get(row.get("account_head"))
-		if row.get("is_vat") is None and account:
-			account_number = account.account_number or ""
+		account_number = (account.account_number if account else None) or ""
+		if row.get("is_vat") is None and account_number:
 			row["is_vat"] = int(account_number.startswith(("190", "191", "192", "390", "391", "392")))
 
 	for field in (

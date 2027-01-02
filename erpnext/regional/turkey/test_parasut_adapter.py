@@ -425,22 +425,42 @@ class TestParasutBuildPayload(unittest.TestCase):
 		self.assertEqual(data["taxes"][0]["is_vat"], 0)
 		get_all.assert_not_called()
 
-	def test_unknown_tax_account_never_silently_defaults_to_zero(self):
-		invoice = {
-			**SAMPLE_INVOICE,
-			"items": [{"item_name": "A", "qty": 1, "rate": 10, "amount": 10, "item_tax_rate": "{}"}],
-			"taxes": [
-				{
-					"account_head": "Numarasız KDV",
-					"charge_type": "On Net Total",
-					"is_vat": None,
-					"tax_rate": 20,
-					"tax_amount": 2,
-				},
+	def test_unnumbered_account_keeps_unknown_vat_and_builder_payload_fails(self):
+		si = SimpleNamespace(
+			name="SI-UNNUMBERED-TAX",
+			posting_date="2026-12-25",
+			currency="TRY",
+			company="CADRO",
+			customer="Customer",
+			customer_name="Customer",
+			net_total=10,
+			grand_total=12,
+			total_taxes_and_charges=2,
+			is_return=0,
+			items=[
+				SimpleNamespace(item_name="A", item_code="A", qty=1, rate=10, amount=10, item_tax_rate="{}")
 			],
-		}
+			taxes=[
+				SimpleNamespace(
+					rate=20,
+					tax_amount=2,
+					account_head="Numarasız KDV",
+					charge_type="On Net Total",
+					is_tax_withholding_account=0,
+					account_type="Tax",
+				)
+			],
+			meta=SimpleNamespace(has_field=lambda field: False),
+		)
+		account = SimpleNamespace(name="Numarasız KDV", account_number=None, account_type="Tax")
+		with (
+			patch.object(frappe.db, "get_value", side_effect=["1", "2"]),
+			patch.object(frappe, "get_all", return_value=[account]),
+		):
+			data = build_einvoice_invoice_data(si)
+		self.assertIsNone(data["taxes"][0]["is_vat"])
 		with self.assertRaises(frappe.ValidationError) as context:
-			ParasutEInvoiceAdapter(api_key="test-key")._build_einvoice_payload(invoice)
+			ParasutEInvoiceAdapter(api_key="test-key")._build_einvoice_payload(data)
 		self.assertIn("KDV sınıflandırılamayan", str(context.exception))
 
 	def test_compound_item_tax_mapping_is_rejected(self):
