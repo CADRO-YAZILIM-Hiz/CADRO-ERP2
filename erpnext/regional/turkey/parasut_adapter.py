@@ -252,70 +252,66 @@ class ParasutEInvoiceAdapter(EInvoice):
 				return float(raw_value)
 			if not isinstance(raw_value, dict):
 				raise frappe.ValidationError(frappe._("Item tax mapping geçersiz."))
-			vat_matching = [
-				row for row in invoice_doc.get("taxes") or [] if row.get("account_head") in vat_accounts
-			]
-			matched_accounts = sorted(vat_accounts.intersection(raw_value))
-			invoice_rates_by_account = {row["account_head"]: row["tax_rate"] for row in vat_matching}
-			# N/A means not applicable in ERPNext: it contributes no tax and must
-			# not be converted into the invoice VAT rate.
-			matched_accounts = [account for account in matched_accounts if raw_value[account] != "N/A"]
-			if not matched_accounts and any(
-				raw_value[account] == "N/A" for account in vat_accounts.intersection(raw_value)
-			):
-				matched_accounts = [
-					account for account in vat_accounts.intersection(raw_value) if raw_value[account] != "N/A"
-				]
-				if not matched_accounts:
-					return 0.0
-			if not matched_accounts:
-				known_non_vat = {
-					row.get("account_head")
-					for row in invoice_doc.get("taxes") or []
-					if row.get("is_vat") == 0
-					and not row.get("is_tax_withholding_account")
-					and row.get("charge_type") not in ("Actual", "On Item Quantity")
-				}
-				if set(raw_value).issubset(known_non_vat):
-					return 0.0
-			if not matched_accounts and vat_accounts:
-				return get_fallback()
-			if not matched_accounts:
-				if len(raw_value) > 1:
+			tax_rows = invoice_doc.get("taxes") or []
+			metadata_rows = [row for row in tax_rows if row.get("account_head")]
+			account_keyed = len(metadata_rows) == len(tax_rows) and any(
+				row.get("account_head") in raw_value for row in metadata_rows
+			)
+			if account_keyed:
+				if any(row.get("is_vat") is None for row in metadata_rows):
 					raise frappe.ValidationError(
-						frappe._("KDV hesabı bilgisi olmadan çok hesaplı item tax mapping çözümlenemez.")
+						frappe._(
+							"KDV sınıflandırılamayan vergi hesabı var. Account hesap numarası veya is_vat belirtilmelidir."
+						)
 					)
-				if raw_value:
-					value = next(iter(raw_value.values()))
-					if value == "N/A":
-						return 0.0
+				# ERPNext uses an item override only for its matching account. An
+				# absent account keeps the invoice row's rate; N/A applies no VAT.
+				rates = set()
+				for account in vat_accounts:
+					if raw_value.get(account) == "N/A":
+						continue
+					value = raw_value.get(account)
 					if value is None:
-						return get_fallback()
-					if isinstance(value, int | float):
-						return float(value)
+						rows = [row for row in metadata_rows if row.get("account_head") == account]
+						if len({row.get("tax_rate") for row in rows}) > 1:
+							raise frappe.ValidationError(
+								frappe._(
+									"Aynı KDV hesabı için birden fazla oran tek Paraşüt oranına indirgenemez."
+								)
+							)
+						value = rows[0].get("tax_rate") if rows else None
 					rate = cls._normalize_item_tax_rate(value, None)
-					if isinstance(rate, int | float):
-						return rate
-					return get_fallback()
-				continue
-			elif len(vat_matching) == 1:
-				matched_accounts = [
-					account for account in matched_accounts if account == vat_matching[0]["account_head"]
-				]
-			resolved_rates = set()
-			for account in matched_accounts:
-				fallback = (
-					invoice_rates_by_account[account]
-					if account in invoice_rates_by_account
-					else get_fallback()
-				)
-				rate = cls._normalize_item_tax_rate(raw_value[account], fallback)
-				resolved_rates.add(fallback if rate is None else rate)
-			if len(resolved_rates) > 1:
+					if rate is None:
+						return get_fallback()
+					rates.add(float(rate))
+				if len(rates) > 1:
+					raise frappe.ValidationError(
+						frappe._("Birden fazla KDV hesabı için item tax oranı çözümlenemez.")
+					)
+				return next(iter(rates), 0.0)
+
+			known_non_vat = {row.get("account_head") for row in metadata_rows if not row.get("is_vat")}
+			if set(raw_value).issubset(known_non_vat):
+				return 0.0
+			if vat_accounts:
+				return get_fallback()
+			if len(raw_value) > 1:
 				raise frappe.ValidationError(
-					frappe._("Birden fazla KDV hesabı için item tax oranı çözümlenemez.")
+					frappe._("KDV hesabı bilgisi olmadan çok hesaplı item tax mapping çözümlenemez.")
 				)
-			return next(iter(resolved_rates)) if resolved_rates else get_fallback()
+			if raw_value:
+				value = next(iter(raw_value.values()))
+				if value == "N/A":
+					return 0.0
+				if value is None:
+					return get_fallback()
+				if isinstance(value, int | float):
+					return float(value)
+				rate = cls._normalize_item_tax_rate(value, None)
+				if isinstance(rate, int | float):
+					return rate
+				return get_fallback()
+			continue
 		return get_fallback()
 
 	@staticmethod

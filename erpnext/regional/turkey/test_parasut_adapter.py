@@ -493,7 +493,13 @@ class TestParasutBuildPayload(unittest.TestCase):
 					"tax_rate": 20,
 					"tax_amount": 2,
 				},
-				{"account_head": "Freight", "charge_type": "Actual", "tax_rate": 0, "tax_amount": 2},
+				{
+					"account_head": "Freight",
+					"is_vat": 0,
+					"charge_type": "Actual",
+					"tax_rate": 0,
+					"tax_amount": 2,
+				},
 			],
 		}
 		payload = ParasutEInvoiceAdapter(api_key="test-key")._build_einvoice_payload(invoice)
@@ -557,6 +563,81 @@ class TestParasutBuildPayload(unittest.TestCase):
 		payload = ParasutEInvoiceAdapter(api_key="test-key")._build_einvoice_payload(invoice)
 		self.assertEqual(payload["data"]["attributes"]["items"][0]["tax_rate"], 0.0)
 
+	def test_partial_not_applicable_mapping_preserves_unmapped_vat_row_rate(self):
+		invoice = {
+			**SAMPLE_INVOICE,
+			"items": [
+				{"item_name": "A", "qty": 1, "rate": 10, "amount": 10, "item_tax_rate": '{"KDV20": "N/A"}'}
+			],
+			"taxes": [
+				{"account_head": "KDV20", "is_vat": 1, "tax_rate": 20, "tax_amount": 2},
+				{"account_head": "KDV10", "is_vat": 1, "tax_rate": 10, "tax_amount": 1},
+			],
+		}
+		payload = ParasutEInvoiceAdapter(api_key="test-key")._build_einvoice_payload(invoice)
+		self.assertEqual(payload["data"]["attributes"]["items"][0]["tax_rate"], 10.0)
+
+	def test_actual_charge_mapping_never_becomes_item_vat(self):
+		invoice = {
+			**SAMPLE_INVOICE,
+			"items": [
+				{"item_name": "A", "qty": 1, "rate": 10, "amount": 10, "item_tax_rate": '{"freight": 7}'}
+			],
+			"taxes": [
+				{"account_head": "KDV", "is_vat": 1, "tax_rate": 20, "tax_amount": 2},
+				{
+					"account_head": "freight",
+					"is_vat": 0,
+					"charge_type": "Actual",
+					"tax_rate": 7,
+					"tax_amount": 7,
+				},
+			],
+		}
+		payload = ParasutEInvoiceAdapter(api_key="test-key")._build_einvoice_payload(invoice)
+		self.assertEqual(payload["data"]["attributes"]["items"][0]["tax_rate"], 20.0)
+
+	def test_unidentified_tax_account_mapping_is_rejected(self):
+		invoice = {
+			**SAMPLE_INVOICE,
+			"items": [
+				{"item_name": "A", "qty": 1, "rate": 10, "amount": 10, "item_tax_rate": '{"unknown": 20}'}
+			],
+			"taxes": [
+				{
+					"account_head": "unknown",
+					"is_vat": None,
+					"charge_type": "On Net Total",
+					"tax_rate": 20,
+					"tax_amount": 2,
+				},
+			],
+		}
+		with self.assertRaises(frappe.ValidationError) as context:
+			ParasutEInvoiceAdapter(api_key="test-key")._build_einvoice_payload(invoice)
+		self.assertIn("KDV sınıflandırılamayan", str(context.exception))
+
+	def test_not_applicable_vat_does_not_hide_unknown_account(self):
+		invoice = {
+			**SAMPLE_INVOICE,
+			"items": [
+				{
+					"item_name": "A",
+					"qty": 1,
+					"rate": 10,
+					"amount": 10,
+					"item_tax_rate": '{"KDV": "N/A", "unknown": 10}',
+				}
+			],
+			"taxes": [
+				{"account_head": "KDV", "is_vat": 1, "tax_rate": 20, "tax_amount": 2},
+				{"account_head": "unknown", "is_vat": None, "tax_rate": 10, "tax_amount": 1},
+			],
+		}
+		with self.assertRaises(frappe.ValidationError) as context:
+			ParasutEInvoiceAdapter(api_key="test-key")._build_einvoice_payload(invoice)
+		self.assertIn("KDV sınıflandırılamayan", str(context.exception))
+
 	def test_single_legacy_mapping_does_not_evaluate_ambiguous_fallback(self):
 		invoice = {
 			**SAMPLE_INVOICE,
@@ -589,7 +670,13 @@ class TestParasutBuildPayload(unittest.TestCase):
 					"tax_rate": 20,
 					"tax_amount": 2,
 				},
-				{"account_head": "Freight", "charge_type": "Actual", "tax_rate": 0, "tax_amount": 2},
+				{
+					"account_head": "Freight",
+					"is_vat": 0,
+					"charge_type": "Actual",
+					"tax_rate": 0,
+					"tax_amount": 2,
+				},
 			],
 		}
 		payload = ParasutEInvoiceAdapter(api_key="test-key")._build_einvoice_payload(invoice)
