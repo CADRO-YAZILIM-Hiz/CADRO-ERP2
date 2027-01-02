@@ -258,7 +258,14 @@ class ParasutEInvoiceAdapter(EInvoice):
 				row.get("account_head") in raw_value for row in metadata_rows
 			)
 			if account_keyed:
-				if any(row.get("is_vat") is None for row in metadata_rows):
+				unknown_vat_rows = [
+					row
+					for row in metadata_rows
+					if row.get("is_vat") is None
+					and not row.get("is_tax_withholding_account")
+					and row.get("charge_type") not in ("Actual", "On Item Quantity")
+				]
+				if unknown_vat_rows:
 					raise frappe.ValidationError(
 						frappe._(
 							"KDV sınıflandırılamayan vergi hesabı var. Account hesap numarası veya is_vat belirtilmelidir."
@@ -266,6 +273,15 @@ class ParasutEInvoiceAdapter(EInvoice):
 					)
 				# ERPNext uses an item override only for its matching account. An
 				# absent account keeps the invoice row's rate; N/A applies no VAT.
+				applied_vat_rows = [
+					row
+					for row in metadata_rows
+					if row.get("is_vat") == 1 and raw_value.get(row.get("account_head")) != "N/A"
+				]
+				if len(applied_vat_rows) > 1:
+					raise frappe.ValidationError(
+						frappe._("Birden fazla uygulanabilir KDV satırı tek Paraşüt oranına indirgenemez.")
+					)
 				rates = set()
 				for account in vat_accounts:
 					if raw_value.get(account) == "N/A":
@@ -290,6 +306,17 @@ class ParasutEInvoiceAdapter(EInvoice):
 					)
 				return next(iter(rates), 0.0)
 
+			if metadata_rows and any(
+				row.get("is_vat") is None
+				and not row.get("is_tax_withholding_account")
+				and row.get("charge_type") not in ("Actual", "On Item Quantity")
+				for row in metadata_rows
+			):
+				raise frappe.ValidationError(
+					frappe._(
+						"KDV sınıflandırılamayan vergi hesabı var. Account hesap numarası veya is_vat belirtilmelidir."
+					)
+				)
 			known_non_vat = {row.get("account_head") for row in metadata_rows if not row.get("is_vat")}
 			if set(raw_value).issubset(known_non_vat):
 				return 0.0
@@ -365,10 +392,18 @@ class ParasutEInvoiceAdapter(EInvoice):
 					"KDV sınıflandırılamayan vergi hesabı var. Account hesap numarası veya is_vat belirtilmelidir."
 				)
 			)
-		rates = cls._get_invoice_tax_rates(invoice_doc)
-		if len(rates) > 1:
-			raise frappe.ValidationError(frappe._("Birden fazla KDV oranı için item tax mapping gereklidir."))
-		return rates.pop() if rates else 0.0
+		vat_rows = [
+			row
+			for row in invoice_doc.get("taxes") or []
+			if row.get("is_vat") == 1
+			and not row.get("is_tax_withholding_account")
+			and row.get("charge_type") not in ("Actual", "On Item Quantity")
+		]
+		if len(vat_rows) > 1:
+			raise frappe.ValidationError(
+				frappe._("Birden fazla uygulanabilir KDV satırı tek Paraşüt oranına indirgenemez.")
+			)
+		return float(vat_rows[0].get("tax_rate", 0.0)) if vat_rows else 0.0
 
 	def _request(self, method: str, url: str, json_data: dict | None = None, retry: bool = True) -> dict:
 		"""Make an authenticated HTTP request to Parasut API with retries."""
